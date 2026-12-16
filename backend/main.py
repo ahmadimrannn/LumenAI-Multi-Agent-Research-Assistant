@@ -15,10 +15,12 @@ from pydantic import BaseModel
 
 from ag_ui.core import RunAgentInput
 from agui_stream import (
+    _FALLBACK_INTERRUPT_IDS,
     agui_error_stream,
     agui_run_stream,
     encode_event,
     extract_last_user_query,
+    get_pending_interrupt_ids,
 )
 from executor import (
     graph_executor_stream,
@@ -581,6 +583,134 @@ async def run_agent_endpoint(
 ):
     thread_id = body.thread_id or str(uuid.uuid4())
     run_id = body.run_id or str(uuid.uuid4())
+    config = {"configurable": {"thread_id": thread_id}}
+
+    resume_entries = list(body.resume or [])
+    current_state = await run_in_threadpool(graph.get_state, config)
+    open_ids = get_pending_interrupt_ids(current_state)
+    fallback_id = _FALLBACK_INTERRUPT_IDS.get(thread_id)
+    if not open_ids and fallback_id and getattr(current_state, "next", None):
+        open_ids = [fallback_id]
+
+    if resume_entries:
+        await run_in_threadpool(assert_thread_owned, user_id, thread_id)
+        if not getattr(current_state, "next", None) or not open_ids:
+            raise HTTPException(status_code=409, detail="This conversation is not waiting for approval.")
+
+        entry = resume_entries[0]
+        if entry.interrupt_id not in open_ids:
+            usage = await run_in_threadpool(get_usage, user_id)
+            return _agui_sse_stream(
+                generator_factory=lambda: agui_error_stream(thread_id, run_id, "invalid_interrupt_id", "Interrupt ID does not match the pending approval."),
+                thread_id=thread_id,
+                run_id=run_id,
+                log_route="/agent",
+                log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+                request=request,
+                extra_headers=usage_headers(usage),
+            )
+
+        if entry.status == "cancelled":
+            command_resume: dict[str, Any] = {"action": "reject"}
+        elif entry.status == "resolved":
+            payload = entry.payload if isinstance(entry.payload, dict) else {}
+            action = payload.get("action")
+            if action not in {"approve", "edit", "reject"}:
+                usage = await run_in_threadpool(get_usage, user_id)
+                return _agui_sse_stream(
+                    generator_factory=lambda: agui_error_stream(thread_id, run_id, "invalid_resume_payload", "Resume payload action must be approve, edit, or reject."),
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    log_route="/agent",
+                    log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+                    request=request,
+                    extra_headers=usage_headers(usage),
+                )
+            command_resume = {"action": action}
+            if action == "edit":
+                edited_query = str(payload.get("editedQuery") or payload.get("edited_query") or "").strip()
+                if not edited_query or len(edited_query) > MAX_QUERY_CHARS:
+                    usage = await run_in_threadpool(get_usage, user_id)
+                    return _agui_sse_stream(
+                        generator_factory=lambda: agui_error_stream(thread_id, run_id, "invalid_resume_payload", "editedQuery is required and must be within length limits."),
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        log_route="/agent",
+                        log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+                        request=request,
+                        extra_headers=usage_headers(usage),
+                    )
+                command_resume["edited_query"] = edited_query
+        else:
+            usage = await run_in_threadpool(get_usage, user_id)
+            return _agui_sse_stream(
+                generator_factory=lambda: agui_error_stream(thread_id, run_id, "invalid_resume_status", "Unsupported resume status."),
+                thread_id=thread_id,
+                run_id=run_id,
+                log_route="/agent",
+                log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+                request=request,
+                extra_headers=usage_headers(usage),
+            )
+
+        ticket: QuotaTicket | None = None
+        if command_resume["action"] == "edit":
+            edited_q = command_resume["edited_query"]
+            try:
+                quota = await run_in_threadpool(consume_quota, user_id)
+            except QuotaExceeded as e:
+                raise rate_limited(e, user_id)
+            ticket = QuotaTicket(user_id, quota.day)
+            extra_hdrs = usage_headers(quota)
+            try:
+                await run_in_threadpool(ensure_session_row, user_id, thread_id, edited_q)
+            except Exception:
+                ticket.refund_once()
+                raise
+        else:
+            usage = await run_in_threadpool(get_usage, user_id)
+            extra_hdrs = usage_headers(usage)
+
+        def on_exception_resume(_ex: Exception):
+            if ticket:
+                ticket.refund_once()
+
+        def resume_stream_factory():
+            try:
+                for frame in agui_run_stream(thread_id=thread_id, run_id=run_id, query="", command_resume=command_resume):
+                    if ticket and ('"type":"RUN_ERROR"' in frame or '"type": "RUN_ERROR"' in frame):
+                        ticket.refund_once()
+                    yield frame
+            except Exception:
+                if ticket:
+                    ticket.refund_once()
+                raise
+
+        return _agui_sse_stream(
+            generator_factory=resume_stream_factory,
+            thread_id=thread_id,
+            run_id=run_id,
+            log_route="/agent",
+            log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id, "action": command_resume["action"]},
+            request=request,
+            extra_headers=extra_hdrs,
+            on_exception=on_exception_resume,
+        )
+
+    await run_in_threadpool(assert_thread_access, user_id, thread_id)
+
+    if getattr(current_state, "next", None) and open_ids:
+        usage = await run_in_threadpool(get_usage, user_id)
+        return _agui_sse_stream(
+            generator_factory=lambda: agui_error_stream(thread_id, run_id, "missing_resume", "This conversation is waiting for approval. Provide resume[] to continue."),
+            thread_id=thread_id,
+            run_id=run_id,
+            log_route="/agent",
+            log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+            request=request,
+            extra_headers=usage_headers(usage),
+        )
+
     query = extract_last_user_query(body)
     if not query:
         raise HTTPException(status_code=400, detail="Can't fetch results without a query.")
@@ -589,8 +719,6 @@ async def run_agent_endpoint(
             status_code=422,
             detail=f"Query exceeds maximum allowed length of {MAX_QUERY_CHARS} characters.",
         )
-
-    await run_in_threadpool(assert_thread_access, user_id, thread_id)
 
     try:
         quota = await run_in_threadpool(consume_quota, user_id)

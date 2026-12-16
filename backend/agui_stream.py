@@ -30,8 +30,10 @@ from langgraph.types import Command
 
 from executor import _build_initial_state, graph
 from utils.extract_text import extract_text
+from utils.make_serializable import make_serializable
 
 _encoder = EventEncoder()
+_FALLBACK_INTERRUPT_IDS: dict[str, str] = {}
 
 PIPELINE_NODES = [
     ("query_classifier", "Understanding your question"),
@@ -256,6 +258,34 @@ def _update_pipeline_step(
             return
 
 
+def _serialize_agui_messages(raw_messages: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for idx, msg in enumerate(raw_messages or []):
+        if isinstance(msg, dict):
+            role = msg.get("role") or ("user" if msg.get("type") == "HumanMessage" else "assistant")
+            content = msg.get("content", "")
+            mid = msg.get("id") or f"m-{idx}"
+        else:
+            cls_name = msg.__class__.__name__
+            role = "user" if "Human" in cls_name else "assistant"
+            content = extract_text(msg)
+            mid = getattr(msg, "id", None) or f"m-{idx}"
+        out.append({"id": str(mid), "role": role, "content": str(content)})
+    return out
+
+
+def get_pending_interrupt_ids(state_snapshot: Any) -> list[str]:
+    if not state_snapshot or not getattr(state_snapshot, "next", None):
+        return []
+    ids: list[str] = []
+    for task in getattr(state_snapshot, "tasks", None) or []:
+        for intr in getattr(task, "interrupts", None) or []:
+            intr_id = getattr(intr, "id", None)
+            if intr_id:
+                ids.append(str(intr_id))
+    return ids
+
+
 def agui_error_stream(thread_id: str, run_id: str, code: str, message: str) -> Generator[str, None, None]:
     yield encode_event(RunStartedEvent(thread_id=thread_id, run_id=run_id))
     yield encode_event(RunErrorEvent(message=message, code=code))
@@ -383,6 +413,50 @@ def agui_run_stream(
 
         final_state = graph.get_state(config)
         final_values = dict(final_state.values or acc_values)
+        for step in pipeline:
+            if step["status"] == "pending":
+                step["status"] = "skipped"
+        final_ui = build_ui_state_from_values(final_values, pipeline)
+
+        pending_interrupts: list[Interrupt] = []
+        if final_state.next and final_state.tasks:
+            for task in final_state.tasks:
+                for intr in getattr(task, "interrupts", None) or []:
+                    val = getattr(intr, "value", None) or {}
+                    intr_id = str(getattr(intr, "id", None) or _FALLBACK_INTERRUPT_IDS.setdefault(thread_id, str(uuid.uuid4())))
+                    pending_interrupts.append(
+                        Interrupt(
+                            id=intr_id,
+                            reason="input_required",
+                            message=str(val.get("message") or "Human approval required."),
+                            response_schema={
+                                "type": "object",
+                                "properties": {
+                                    "action": {"type": "string", "enum": ["approve", "edit", "reject"]},
+                                    "editedQuery": {"type": "string", "maxLength": 2000},
+                                },
+                                "required": ["action"],
+                            },
+                            metadata={
+                                "query": str(val.get("query") or final_values.get("query") or ""),
+                                "classifierReason": str(val.get("classifier_reason") or final_values.get("classifier_reason") or ""),
+                            },
+                        )
+                    )
+
+        if pending_interrupts:
+            yield encode_event(StateSnapshotEvent(snapshot=final_ui))
+            yield encode_event(MessagesSnapshotEvent(messages=_serialize_agui_messages(final_values.get("messages", []))))
+            yield encode_event(
+                RunFinishedEvent(
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    outcome=RunFinishedInterruptOutcome(type="interrupt", interrupts=pending_interrupts),
+                )
+            )
+            return
+
+        _FALLBACK_INTERRUPT_IDS.pop(thread_id, None)
         final_findings = str(final_values.get("findings") or "")
         if final_findings and not message_started:
             yield encode_event(TextMessageStartEvent(message_id=message_id, role="assistant"))
@@ -390,12 +464,7 @@ def agui_run_stream(
                 yield encode_event(TextMessageContentEvent(message_id=message_id, delta=final_findings[i:i + 256]))
             yield encode_event(TextMessageEndEvent(message_id=message_id))
 
-        for step in pipeline:
-            if step["status"] == "pending":
-                step["status"] = "skipped"
-        final_ui = build_ui_state_from_values(final_values, pipeline)
         yield encode_event(StateSnapshotEvent(snapshot=final_ui))
-
         yield encode_event(
             RunFinishedEvent(
                 thread_id=thread_id,

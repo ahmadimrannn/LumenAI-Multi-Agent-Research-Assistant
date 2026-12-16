@@ -300,7 +300,22 @@ def agui_run_stream(
             config=config,
             stream_mode=["tasks", "updates", "messages", "custom"],
         ):
-            if mode == "messages" and isinstance(chunk, (tuple, list)) and len(chunk) == 2:
+            if mode == "custom" and isinstance(chunk, dict) and "node" in chunk:
+                p_node = str(chunk.get("node", "pipeline"))
+                yield encode_event(
+                    ActivitySnapshotEvent(
+                        message_id=f"progress-{p_node}",
+                        activity_type="lumen_progress",
+                        content={
+                            "node": p_node,
+                            "label": str(chunk.get("label", "")),
+                            "current": chunk.get("current"),
+                            "total": chunk.get("total"),
+                        },
+                        replace=True,
+                    )
+                )
+            elif mode == "messages" and isinstance(chunk, (tuple, list)) and len(chunk) == 2:
                 msg_chunk, metadata = chunk
                 node_name = metadata.get("langgraph_node") if isinstance(metadata, dict) else None
                 if node_name == "report_writer" and not message_ended:

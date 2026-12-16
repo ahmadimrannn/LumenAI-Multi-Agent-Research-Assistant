@@ -3,6 +3,7 @@ import re
 from agents.agents_state import AgentsState
 from config.llm import llm
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from langgraph.config import get_stream_writer
 from event_logger import log_event
 from utils.extract_text import extract_text
 
@@ -115,10 +116,21 @@ def evidence_extractor_agent(state: AgentsState):
     search_results = state.get("search_results", [])
 
     CHUNK_SIZE = 5
+    chunks = list(_chunk(search_results, CHUNK_SIZE))
+    total_chunks = len(chunks)
     all_evidence = []
     any_chunk_failed = False
 
-    for i, chunk in enumerate(_chunk(search_results, CHUNK_SIZE)):
+    for i, chunk in enumerate(chunks):
+      try:
+        get_stream_writer()({
+          "node": "evidence_extractor",
+          "label": f"Extracting evidence (chunk {i + 1} of {total_chunks})",
+          "current": i + 1,
+          "total": total_chunks,
+        })
+      except Exception:
+        pass
       start_index = i * CHUNK_SIZE
       chunk_evidence, chunk_failed = _extract_chunk(original_query, chunk, start_index)
       if chunk_failed:

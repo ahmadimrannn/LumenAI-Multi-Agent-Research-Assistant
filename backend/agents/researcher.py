@@ -1,5 +1,7 @@
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage
+from langgraph.config import get_stream_writer
+from config.settings import MAX_RETRIES
 from .agents_state import AgentsState
 from utils.tavily_invoke import invoke_tavily 
 from config.llm import llm
@@ -16,6 +18,17 @@ def researcher_agent(state: AgentsState):
   original_query = state.get('original_query', "")
 
   retry_history = state.get('retry_history', [])
+
+  try:
+    attempt = len(retry_history) + 1
+    get_stream_writer()({
+      "node": "researcher",
+      "label": f"Searching sources (attempt {attempt})",
+      "current": attempt,
+      "total": MAX_RETRIES + 1,
+    })
+  except Exception:
+    pass
 
   if len(retry_history) == 0:
     result = invoke_tavily(query=query)

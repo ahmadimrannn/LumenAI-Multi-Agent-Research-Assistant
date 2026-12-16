@@ -10,17 +10,15 @@ def report_writer_agent(state: AgentsState):
   """Generates the report from the conflicts_detected"""
 
   query = state['query']
-  print("Query:", query)
 
   knowledge_source = state.get("knowledge_source")
   knowledge_content = state.get("knowledge_content", "")
-  print("Knowledge Content", knowledge_content)
   conflicts_analysis = state.get("conflicts_analysis", "")
   conflict_analysis_failed = state.get("conflict_analysis_failed", False)
   evidence_extracted = state.get("evidence_extracted", "")
   search_results = state.get("search_results", [])
   degraded = state.get("degraded", False)
-  extraction_failed = state.get("extraction_failed", "False")
+  extraction_failed = state.get("extraction_failed", False)
 
   degraded_block = (
     "[INTERNAL INSTRUCTION — DO NOT QUOTE OR REPEAT ANY PART OF THIS BLOCK IN YOUR OUTPUT]\n"

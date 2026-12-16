@@ -153,7 +153,7 @@ export function AppSidebar() {
             <div className="space-y-4">
               {groups.map((group) => (
                 <SidebarGroup key={group.label} className="p-0">
-                  <SidebarGroupLabel className="px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/80 h-7">
+                  <SidebarGroupLabel className="px-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground h-7">
                     {group.label}
                   </SidebarGroupLabel>
                   <SidebarGroupContent>

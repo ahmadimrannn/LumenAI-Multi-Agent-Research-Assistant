@@ -10,7 +10,6 @@ langchain-groq
 langsmith
 uvicorn
 langgraph-cli[inmem]
-langgraph-checkpoint-sqlite
 langgraph-checkpoint-postgres
 langchain-google-genai
 psycopg[binary] 

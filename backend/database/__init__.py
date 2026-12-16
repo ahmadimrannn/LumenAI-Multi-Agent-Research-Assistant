@@ -3,7 +3,6 @@ from .db_helpers import (
     assert_thread_access,
     assert_thread_owned,
     ensure_session_row,
-    check_or_create_thread_ownership,
 )
 
 __all__ = [
@@ -11,5 +10,4 @@ __all__ = [
     "assert_thread_access",
     "assert_thread_owned",
     "ensure_session_row",
-    "check_or_create_thread_ownership",
 ]

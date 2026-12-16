@@ -66,26 +66,3 @@ def ensure_session_row(user_id: str, thread_id: str, title: str) -> None:
                     "UPDATE chat_sessions SET updated_at = now() WHERE thread_id = %s",
                     (thread_id,),
                 )
-
-
-def check_or_create_thread_ownership(conn, thread_id: str, user_id: str, title: str) -> None:
-    """Legacy helper kept for backward compatibility."""
-    row = conn.execute(
-        "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-        (thread_id,),
-    ).fetchone()
-
-    if row is None:
-        conn.execute(
-            "INSERT INTO chat_sessions (thread_id, user_id, title) VALUES (%s, %s, %s)",
-            (thread_id, user_id, title[:120]),
-        )
-    else:
-        owner_id = row["user_id"] if isinstance(row, dict) else row[0]
-        if owner_id != user_id:
-            raise HTTPException(status_code=403, detail="This conversation does not belong to you")
-        else:
-            conn.execute(
-                "UPDATE chat_sessions SET updated_at = now() WHERE thread_id = %s",
-                (thread_id,),
-            )

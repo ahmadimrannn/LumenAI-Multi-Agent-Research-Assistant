@@ -1,9 +1,11 @@
+import copy
 import json
 import re
 import traceback
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Generator
+from urllib.parse import urlparse
 
 from ag_ui.core import (
     ActivitySnapshotEvent,
@@ -31,6 +33,19 @@ from utils.extract_text import extract_text
 
 _encoder = EventEncoder()
 
+PIPELINE_NODES = [
+    ("query_classifier", "Understanding your question"),
+    ("researcher", "Searching sources"),
+    ("source_critic", "Checking source quality"),
+    ("evidence_extractor", "Extracting evidence"),
+    ("conflicts_analyst", "Looking for conflicts"),
+    ("report_writer", "Writing the report"),
+]
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
 
 def encode_event(event: Any) -> str:
     return _encoder.encode(event)
@@ -53,6 +68,194 @@ def extract_last_user_query(input_data: RunAgentInput) -> str:
     return ""
 
 
+def _initial_pipeline(status: str = "pending") -> list[dict[str, Any]]:
+    return [
+        {
+            "id": nid,
+            "label": label,
+            "status": status,
+            "startedAt": None,
+            "endedAt": None,
+            "summary": None,
+        }
+        for nid, label in PIPELINE_NODES
+    ]
+
+
+def _initial_ui_state() -> dict[str, Any]:
+    return {
+        "route": "",
+        "pipeline": _initial_pipeline("pending"),
+        "sources": [],
+        "evidenceCount": 0,
+        "conflicts": [],
+        "missingInfo": [],
+        "degraded": False,
+        "extractionFailed": False,
+        "conflictAnalysisFailed": False,
+        "retries": 0,
+        "cached": False,
+        "cachedAt": None,
+        "terminationReason": "",
+        "degradedReasons": [],
+        "findings": "",
+    }
+
+
+def _domain_of(url: str) -> str:
+    try:
+        return urlparse(url).netloc or ""
+    except Exception:
+        return ""
+
+
+def map_sources(
+    search_results: list[dict[str, Any]],
+    raw_search_results: list[dict[str, Any]],
+    source_verdicts: dict[str, str],
+) -> list[dict[str, Any]]:
+    kept_urls: set[str] = set()
+    out: list[dict[str, Any]] = []
+
+    for r in search_results or []:
+        if not isinstance(r, dict):
+            continue
+        url = str(r.get("url", ""))
+        if url:
+            kept_urls.add(url)
+        out.append({
+            "n": len(out) + 1,
+            "url": url,
+            "title": str(r.get("title", ""))[:300],
+            "domain": _domain_of(url),
+            "verdict": "kept",
+            "reason": str(source_verdicts.get(url, ""))[:300],
+        })
+
+    for r in raw_search_results or []:
+        if not isinstance(r, dict):
+            continue
+        url = str(r.get("url", ""))
+        if url and url in kept_urls:
+            continue
+        out.append({
+            "n": len(out) + 1,
+            "url": url,
+            "title": str(r.get("title", ""))[:300],
+            "domain": _domain_of(url),
+            "verdict": "discarded",
+            "reason": str(source_verdicts.get(url, ""))[:300],
+        })
+
+    return out
+
+
+def map_conflicts_analysis(raw: Any) -> tuple[list[dict[str, Any]], list[str], bool]:
+    if raw is None or raw == "" or raw == []:
+        return [], [], False
+
+    parsed: Any = raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return [], [], True
+
+    if not isinstance(parsed, dict):
+        return [], [], True
+
+    raw_conflicts = parsed.get("conflicts", [])
+    raw_missing = parsed.get("missing_information", [])
+    if not isinstance(raw_conflicts, list) or not isinstance(raw_missing, list):
+        return [], [], True
+
+    conflicts = [c for c in raw_conflicts if isinstance(c, dict)]
+    missing_info = [str(m)[:300] for m in raw_missing if str(m).strip()]
+    return conflicts, missing_info, False
+
+
+def _infer_route(values: dict[str, Any]) -> str:
+    if values.get("requires_external_research"):
+        return "research"
+    if values.get("knowledge_source") == "internal_knowledge":
+        if values.get("knowledge_content"):
+            return "direct"
+        return "conversational"
+    return ""
+
+
+def build_ui_state_from_values(
+    values: dict[str, Any],
+    pipeline: list[dict[str, Any]],
+    cached: bool = False,
+    cached_at: str | None = None,
+) -> dict[str, Any]:
+    search_results = values.get("search_results") or []
+    raw_search_results = values.get("raw_search_results") or []
+    source_verdicts = values.get("source_verdicts") or {}
+    evidence_extracted = values.get("evidence_extracted") or []
+    conflicts, missing_info, unknown_conflict_shape = map_conflicts_analysis(values.get("conflicts_analysis"))
+    degraded = bool(values.get("degraded", False)) or unknown_conflict_shape
+    degraded_reasons = list(values.get("degraded_reasons") or [])
+    if unknown_conflict_shape and "Conflict analysis output had an unexpected shape." not in degraded_reasons:
+        degraded_reasons.append("Conflict analysis output had an unexpected shape.")
+
+    return {
+        "route": _infer_route(values),
+        "pipeline": copy.deepcopy(pipeline),
+        "sources": map_sources(search_results, raw_search_results, source_verdicts),
+        "evidenceCount": len(evidence_extracted) if isinstance(evidence_extracted, list) else 0,
+        "conflicts": conflicts,
+        "missingInfo": missing_info,
+        "degraded": degraded,
+        "extractionFailed": bool(values.get("extraction_failed", False)),
+        "conflictAnalysisFailed": bool(values.get("conflict_analysis_failed", False)),
+        "retries": len(values.get("retry_history") or []),
+        "cached": cached,
+        "cachedAt": cached_at,
+        "terminationReason": str(values.get("termination_reason") or ""),
+        "degradedReasons": degraded_reasons,
+        "findings": str(values.get("findings") or ""),
+    }
+
+
+def compute_json_patch(old: dict[str, Any], new: dict[str, Any], prefix: str = "") -> list[dict[str, Any]]:
+    ops: list[dict[str, Any]] = []
+    for key in set(old.keys()) | set(new.keys()):
+        path = f"{prefix}/{key}"
+        if key not in new:
+            ops.append({"op": "remove", "path": path})
+        elif key not in old:
+            ops.append({"op": "add", "path": path, "value": new[key]})
+        elif old[key] != new[key]:
+            if isinstance(old[key], dict) and isinstance(new[key], dict):
+                ops.extend(compute_json_patch(old[key], new[key], path))
+            else:
+                ops.append({"op": "replace", "path": path, "value": new[key]})
+    return ops
+
+
+def _update_pipeline_step(
+    pipeline: list[dict[str, Any]],
+    node_name: str,
+    status: str,
+    summary: str | None = None,
+) -> None:
+    now = _now_iso()
+    for step in pipeline:
+        if step["id"] == node_name:
+            if status == "running" and step["startedAt"] is None:
+                step["startedAt"] = now
+            if status in {"done", "failed", "skipped"}:
+                if step["startedAt"] is None:
+                    step["startedAt"] = now
+                step["endedAt"] = now
+            if summary is not None:
+                step["summary"] = summary[:300]
+            step["status"] = status
+            return
+
+
 def agui_error_stream(thread_id: str, run_id: str, code: str, message: str) -> Generator[str, None, None]:
     yield encode_event(RunStartedEvent(thread_id=thread_id, run_id=run_id))
     yield encode_event(RunErrorEvent(message=message, code=code))
@@ -67,16 +270,24 @@ def agui_run_stream(
     config = {"configurable": {"thread_id": thread_id}}
     yield encode_event(RunStartedEvent(thread_id=thread_id, run_id=run_id))
 
+    pipeline = _initial_pipeline("pending")
+    ui_state = _initial_ui_state()
+    yield encode_event(StateSnapshotEvent(snapshot=ui_state))
+
     try:
         if command_resume is not None:
             stream_input: Any = Command(resume=command_resume)
+            existing = graph.get_state(config)
+            acc_values: dict[str, Any] = dict(existing.values or {})
         else:
             existing = graph.get_state(config)
             if bool(existing.values):
                 stream_input = _build_initial_state(query)
                 stream_input["messages"] = [{"role": "user", "content": query}]
+                acc_values = dict(stream_input)
             else:
                 stream_input = _build_initial_state(query)
+                acc_values = dict(stream_input)
 
         open_steps: list[str] = []
         for mode, chunk in graph.stream(
@@ -89,14 +300,46 @@ def agui_run_stream(
                 if name and not name.startswith("__"):
                     if "input" in chunk and "result" not in chunk:
                         open_steps.append(name)
+                        _update_pipeline_step(pipeline, name, "running")
+                        next_state = build_ui_state_from_values(acc_values, pipeline)
+                        delta = compute_json_patch(ui_state, next_state)
+                        if delta:
+                            ui_state = next_state
+                            yield encode_event(StateDeltaEvent(delta=delta))
                         yield encode_event(StepStartedEvent(step_name=name))
                     elif "result" in chunk or "interrupts" in chunk:
                         if name in open_steps:
                             open_steps.remove(name)
                         yield encode_event(StepFinishedEvent(step_name=name))
+            elif mode == "updates" and isinstance(chunk, dict):
+                for node_name, node_delta in chunk.items():
+                    if node_name.startswith("__") or not isinstance(node_delta, dict):
+                        continue
+                    for k, v in node_delta.items():
+                        if k != "messages":
+                            acc_values[k] = v
+                    step_status = "done"
+                    if node_name == "evidence_extractor" and node_delta.get("extraction_failed"):
+                        step_status = "failed"
+                    elif node_name == "conflicts_analyst" and node_delta.get("conflict_analysis_failed"):
+                        step_status = "failed"
+                    _update_pipeline_step(pipeline, node_name, step_status)
+                    next_state = build_ui_state_from_values(acc_values, pipeline)
+                    delta = compute_json_patch(ui_state, next_state)
+                    if delta:
+                        ui_state = next_state
+                        yield encode_event(StateDeltaEvent(delta=delta))
 
         for stray in reversed(open_steps):
             yield encode_event(StepFinishedEvent(step_name=stray))
+
+        final_state = graph.get_state(config)
+        final_values = dict(final_state.values or acc_values)
+        for step in pipeline:
+            if step["status"] == "pending":
+                step["status"] = "skipped"
+        final_ui = build_ui_state_from_values(final_values, pipeline)
+        yield encode_event(StateSnapshotEvent(snapshot=final_ui))
 
         yield encode_event(
             RunFinishedEvent(

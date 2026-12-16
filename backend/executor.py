@@ -31,6 +31,7 @@ def _build_initial_state(query: str) -> dict:
         "retry_history": [],
         "findings": "",
         "search_results": [],
+        "source_verdicts": {},
         "raw_search_results": [],
         "evidence_extracted": [],
         "extraction_failed": False,

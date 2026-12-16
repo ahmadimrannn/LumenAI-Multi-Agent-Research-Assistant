@@ -15,6 +15,7 @@ def source_critic_agent(state: AgentsState):
   kept_count = 0
   discarded_count = 0
   critic_failed = False
+  source_verdicts: dict[str, str] = {}
   safe_sources = re.sub(r"</\s*search_results\s*>", "&lt;/search_results&gt;", json.dumps(search_results, ensure_ascii=False), flags=re.IGNORECASE)
 
   source_critic_prompt = f"""
@@ -115,8 +116,13 @@ def source_critic_agent(state: AgentsState):
           continue
       if verdict.get("keep", True):
           filtered_search_results.append(source)
+          if source.get("url") and verdict.get("reason"):
+              source_verdicts[source["url"]] = str(verdict.get("reason", ""))[:300]
       else:
-          discarded.append({"url": source.get("url", ""), "reason": verdict.get("reason", "")})
+          reason_txt = str(verdict.get("reason", ""))[:300]
+          if source.get("url") and reason_txt:
+              source_verdicts[source["url"]] = reason_txt
+          discarded.append({"url": source.get("url", ""), "reason": reason_txt})
 
       kept_count = len(filtered_search_results)
       discarded_count = len(discarded)
@@ -147,5 +153,6 @@ def source_critic_agent(state: AgentsState):
      "messages": [AIMessage(content=agent_message)],
      "raw_search_results": search_results,
      "search_results": filtered_search_results,
+     "source_verdicts": source_verdicts,
      "next_agent": "evidence_extractor"
   }

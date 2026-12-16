@@ -20,6 +20,7 @@ class AgentsState(TypedDict):
 
     messages: Annotated[list, add_messages]
     search_results: list[dict]
+    source_verdicts: dict[str, str]
     retry_history: list[RetryFeedback]
     degraded: bool
     route: str

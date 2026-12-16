@@ -31,13 +31,16 @@ def _build_initial_state(query: str) -> dict:
         "retry_history": [],
         "findings": "",
         "search_results": [],
+        "source_verdicts": {},
         "raw_search_results": [],
         "evidence_extracted": [],
         "extraction_failed": False,
         "conflicts_analysis": [],
+        "conflict_analysis_failed": False,
         "messages": [],
         "next_agent": "",
         "degraded": False,
+        "degraded_reasons": [],
         "route": "",
     }
 
@@ -77,6 +80,7 @@ def seed_thread_from_cache(thread_id: str, query: str, payload: dict) -> None:
         "evidence_extracted": evidence_extracted,
         "conflicts_analysis": conflicts_analysis,
         "degraded": False,
+        "degraded_reasons": [],
         "termination_reason": "",
         "route": "end",
         "next_agent": "end",
@@ -112,10 +116,8 @@ def graph_executor_stream(
         is_continuation = bool(existing.values)
 
         if is_continuation:
-            input_state = {
-                "query": query,
-                "messages": [{"role": "user", "content": query}],
-            }
+            input_state = _build_initial_state(query)
+            input_state["messages"] = [{"role": "user", "content": query}]
         else:
             input_state = _build_initial_state(query)
 
@@ -166,15 +168,16 @@ def graph_executor_stream(
                 "retry_history": make_serializable(values.get("retry_history", [])),
             }
 
-    except Exception as e:
+    except Exception:
+        error_id = uuid.uuid4().hex[:8]
         tb = traceback.format_exc()
-        print("STREAM ERROR:", tb)
+        print(f"STREAM ERROR [thread_id={thread_id}, error_id={error_id}]:\n{tb}")
         yield {
             "type": "error",
             "status": "error",
             "thread_id": thread_id,
-            "error": str(e),
-            "detail": tb,
+            "error_id": error_id,
+            "error": f"Something went wrong. Please try again. (Reference: {error_id})",
         }
 
 

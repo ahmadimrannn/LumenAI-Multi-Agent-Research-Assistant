@@ -1,13 +1,13 @@
 export const NODE_LABELS: Record<string, string> = {
-  query_classifier: "Understanding your question",
-  direct_knowledge_agent: "Checking existing knowledge",
-  human_approval: "Waiting for your approval",
-  researcher: "Searching sources",
-  supervisor: "Reviewing search results",
-  source_critic: "Checking source quality",
-  evidence_extractor: "Extracting evidence",
-  conflicts_analyst: "Looking for conflicts",
-  report_writer: "Writing the report",
+  query_classifier: "Understand the question",
+  direct_knowledge_agent: "Check internal knowledge",
+  human_approval: "Review before running",
+  researcher: "Search",
+  supervisor: "Review results",
+  source_critic: "Check sources",
+  evidence_extractor: "Extract evidence",
+  conflicts_analyst: "Compare claims",
+  report_writer: "Write report",
 }
 
 export function nodeLabel(node: string): string {

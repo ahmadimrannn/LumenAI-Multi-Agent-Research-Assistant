@@ -13,4 +13,14 @@ PHASE2_TODO.md
 PORTFOLIO_WORTHY_FEATURES.md
 PRODUCTION_PRACTICES.md
 BUGS_AND_LESSONS.md
+# SQLite databases
+*.db
+*.db-*
+
 backend/all_files.md
+FIX_LOG.md
+LUMEN_AUDIT.md
+MIGRATION_LOG.md
+DESIGN_LOG.md
+DESIGN_NOTES.md
+screenshots/phase-c/

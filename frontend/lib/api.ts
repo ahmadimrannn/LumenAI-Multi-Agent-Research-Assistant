@@ -21,13 +21,13 @@ export function clearTokenCache() {
   cached = null
 }
 
-function apiBase(): string {
+export function apiBase(): string {
   const raw = process.env.NEXT_PUBLIC_API_URL
   if (!raw) throw new Error("NEXT_PUBLIC_API_URL is not set")
   return raw.replace(/\/+$/, "")
 }
 
-async function getBackendToken(userId: string, forceRefresh = false): Promise<string> {
+export async function getBackendToken(userId: string, forceRefresh = false): Promise<string> {
   const now = Date.now()
   if (!forceRefresh && cached && cached.userId === userId && cached.expiresAt - now > 30_000) return cached.token
 
@@ -77,6 +77,20 @@ export async function fetchSessions(userId: string): Promise<Session[]> {
   if (!res.ok) throw new Error(`Sessions request failed with ${res.status}`)
   const body = (await res.json()) as { sessions: Session[] }
   return body.sessions
+}
+
+export async function renameSession(userId: string, threadId: string, title: string): Promise<void> {
+  const res = await apiFetch(
+    `/sessions/${encodeURIComponent(threadId)}`,
+    { method: "PATCH", body: JSON.stringify({ title }) },
+    userId,
+  )
+  if (!res.ok) throw new Error(`Rename failed with ${res.status}`)
+}
+
+export async function deleteSession(userId: string, threadId: string): Promise<void> {
+  const res = await apiFetch(`/sessions/${encodeURIComponent(threadId)}`, { method: "DELETE" }, userId)
+  if (!res.ok) throw new Error(`Delete failed with ${res.status}`)
 }
 
 export function readUsageHeaders(res: Response): Usage | null {

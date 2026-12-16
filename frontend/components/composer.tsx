@@ -27,6 +27,8 @@ export function Composer({ isDocked = false, className }: ComposerProps) {
 
   const isStreaming = activeStreams > 0
   const isLimitReached = Boolean(userId && usage && usage.remaining === 0)
+  const showCharCount = query.length >= 1600
+  const isOverLimit = query.length > 2000
 
   let resetTimeStr = "5:00 AM"
   if (usage?.resetsAt) {
@@ -91,6 +93,7 @@ export function Composer({ isDocked = false, className }: ComposerProps) {
         <div className="flex flex-col gap-2">
           <textarea
             ref={textareaRef}
+            aria-label="Research query"
             rows={1}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -99,7 +102,14 @@ export function Composer({ isDocked = false, className }: ComposerProps) {
             placeholder={placeholder}
             className="w-full resize-none border-0 bg-transparent px-2.5 py-1.5 text-sm sm:text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-0 max-h-[160px] overflow-y-auto disabled:opacity-60 disabled:cursor-not-allowed"
           />
-          <div className="flex items-center justify-end px-1">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] text-muted-foreground">
+              {showCharCount ? (
+                <span className={isOverLimit ? "text-destructive font-medium" : ""}>
+                  {query.length} / 2000
+                </span>
+              ) : null}
+            </span>
             {isStreaming ? (
               <button
                 type="button"
@@ -113,7 +123,7 @@ export function Composer({ isDocked = false, className }: ComposerProps) {
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!query.trim() || isLimitReached}
+                disabled={!query.trim() || isLimitReached || isOverLimit}
                 aria-label="Send message"
                 className="size-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.97] hover:opacity-90"
               >

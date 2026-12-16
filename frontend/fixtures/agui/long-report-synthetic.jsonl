@@ -1,0 +1,7 @@
+{"type": "RUN_STARTED", "threadId": "syn-long", "runId": "run-long"}
+{"type": "TEXT_MESSAGE_START", "messageId": "msg-long", "role": "assistant"}
+{"type": "TEXT_MESSAGE_CONTENT", "messageId": "msg-long", "delta": "# Comprehensive Report\n\nSection 1.\n\n"}
+{"type": "TEXT_MESSAGE_CONTENT", "messageId": "msg-long", "delta": "Section 2 with detailed analysis and table:\n\n| Metric | Value |\n|---|---|\n| Latency | 12ms |\n"}
+{"type": "TEXT_MESSAGE_END", "messageId": "msg-long"}
+{"type": "STATE_SNAPSHOT", "snapshot": {"route": "direct", "pipeline": [], "sources": [], "evidenceCount": 0, "conflicts": [], "missingInfo": [], "degraded": false, "extractionFailed": false, "conflictAnalysisFailed": false, "retries": 0, "cached": false, "cachedAt": null, "terminationReason": "", "degradedReasons": [], "findings": "# Comprehensive Report\n\nSection 1.\n\nSection 2 with detailed analysis and table:\n\n| Metric | Value |\n|---|---|\n| Latency | 12ms |\n"}}
+{"type": "RUN_FINISHED", "threadId": "syn-long", "runId": "run-long", "outcome": {"type": "success"}}

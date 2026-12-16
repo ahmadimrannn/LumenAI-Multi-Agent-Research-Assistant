@@ -4,6 +4,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 import json
 import re
 from event_logger import log_event
+from utils.extract_text import extract_text
 
 def conflicts_analysis_agent(state: AgentsState):
   """Compare the extracted evidences to find conflicts between sources."""
@@ -149,23 +150,26 @@ No explanations.
 No additional text.
 """
 
-  response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
-  raw_content = response.content[0]['text'].strip()
+  try:
+    response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
+    raw_content = extract_text(response).strip()
+  except Exception:
+    raw_content = ""
   raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
   try:
     json.loads(raw_content)
     parse_failed = False
-  except:
+  except Exception:
     log_event(
       service="lumen", event_type="conflicts_analysis_failure", severity="critical",
       node_or_route="conflicts_analyst",
-      message="All chunks failed to parse — zero evidence extracted, degraded=True",
+      message="Conflict detector failed to parse JSON — degraded=True",
       context={"raw_content_length": len(raw_content)},
     )
     parse_failed = True
 
-  conflicts_analysis = raw_content
+  conflicts_analysis = [] if parse_failed else raw_content
 
   evidence_source_count = (
       len(extracted_evidence) if isinstance(extracted_evidence, list) else 0
@@ -193,6 +197,8 @@ No additional text.
   return {
     "messages": [AIMessage(content=agent_message)],
     "conflicts_analysis": conflicts_analysis,
+    "conflict_analysis_failed": parse_failed,
+    "degraded": parse_failed or state.get("degraded", False),
     "next_agent": "report_writer"
   }
 

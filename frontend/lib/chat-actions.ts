@@ -1,65 +1,27 @@
 import { useChatStore, NEW_CHAT_KEY } from "@/store/chat-store"
-import { apiFetch, fetchSessions, fetchUsage, readUsageHeaders, AuthRequiredError, TokenError, NetworkError } from "@/lib/api"
-import { readEvents } from "@/lib/sse"
-import type { LumenEvent, Turn } from "@/lib/types"
+import {
+  fetchSessions,
+  fetchUsage,
+  getBackendToken,
+  AuthRequiredError,
+  TokenError,
+  NetworkError,
+} from "@/lib/api"
+import { createAgent, createLumenSubscriber, HttpStatusError } from "@/lib/agui"
+import type { LumenInterruptPayload, Turn } from "@/lib/types"
 
 export const PENDING_KEY = "lumen:pending-query"
 
 type Run =
   | { kind: "research"; query: string; threadId: string | null }
-  | { kind: "resume"; threadId: string; action: "approve" | "reject" | "edit"; editedQuery?: string }
+  | { kind: "resume"; threadId: string; interruptId: string; action: "approve" | "reject" | "edit"; editedQuery?: string }
 
 const store = () => useChatStore.getState()
 
-function handleEvent(key: string, turnId: string, event: LumenEvent, fail: (m: string) => void): boolean {
-  switch (event.type) {
-    case "node_update":
-      for (const node of Object.keys(event.data ?? {})) {
-        if (!node.startsWith("__")) store().addProgressStep(key, turnId, node)
-      }
-      return false
-    case "interrupted":
-      store().updateTurn(key, turnId, { status: "interrupted", interrupt: event.interrupt, errorMessage: undefined })
-      return true
-    case "completed": {
-      const response = (event.response ?? "").trim()
-      const cached = Boolean((event as Record<string, unknown>).cached)
-      const cachedAt = typeof (event as Record<string, unknown>).cached_at === "string" ? ((event as Record<string, unknown>).cached_at as string) : undefined
-      if (!response && event.termination_reason) {
-        store().updateTurn(key, turnId, {
-          status: "terminated",
-          terminationReason: event.termination_reason,
-          interrupt: undefined,
-          cached,
-          cachedAt,
-        })
-      } else {
-        store().updateTurn(key, turnId, {
-          status: "completed",
-          response,
-          knowledgeSource: event.knowledge_source,
-          requiresExternalResearch: event.requires_external_research,
-          degraded: event.degraded,
-          interrupt: undefined,
-          errorMessage: undefined,
-          cached,
-          cachedAt,
-        })
-      }
-      return true
-    }
-    case "error":
-      fail(event.error || "Something went wrong.")
-      return true
-    default:
-      return false
-  }
-}
-
 async function runTurn(userId: string, sessionKey: string, turnId: string, run: Run, firstQuery: string) {
-  const controller = new AbortController()
-  store().registerController(turnId, controller)
   let key = sessionKey
+  let aborted = false
+  let finished = false
 
   const fail = (message: string) => {
     if (run.kind === "resume") store().updateTurn(key, turnId, { status: "interrupted", errorMessage: message })
@@ -67,103 +29,115 @@ async function runTurn(userId: string, sessionKey: string, turnId: string, run: 
   }
 
   try {
-    const res =
-      run.kind === "research"
-        ? await apiFetch(
-            "/research",
-            {
-              method: "POST",
-              signal: controller.signal,
-              body: JSON.stringify({ query: run.query, ...(run.threadId ? { thread_id: run.threadId } : {}) }),
-            },
-            userId,
-          )
-        : await apiFetch(
-            "/research/resume",
-            {
-              method: "POST",
-              signal: controller.signal,
-              body: JSON.stringify({
-                thread_id: run.threadId,
-                action: run.action,
-                ...(run.action === "edit" ? { edited_query: run.editedQuery } : {}),
-              }),
-            },
-            userId,
-          )
-
-    const usageFromHeaders = readUsageHeaders(res)
-    if (usageFromHeaders) {
-      store().setUsage(usageFromHeaders)
+    const token = await getBackendToken(userId, true)
+    const threadId = run.kind === "research" ? (run.threadId ?? crypto.randomUUID()) : run.threadId
+    if (run.kind === "research" && key === NEW_CHAT_KEY) {
+      store().adoptThread(threadId, firstQuery)
+      key = threadId
     }
 
-    if (!res.ok) {
-      if (res.status === 401) {
+    const agent = createAgent(threadId, token)
+    store().registerController(turnId, () => {
+      aborted = true
+      agent.abortRun()
+    })
+
+    if (run.kind === "research") {
+      agent.setMessages([
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          content: run.query,
+        },
+      ])
+    }
+
+    const subscriber = createLumenSubscriber({
+      getKey: () => key,
+      turnId,
+      onFinished: () => {
+        finished = true
+      },
+    })
+
+    if (run.kind === "resume") {
+      const resumeEntry =
+        run.action === "reject"
+          ? { interruptId: run.interruptId, status: "cancelled" as const }
+          : {
+              interruptId: run.interruptId,
+              status: "resolved" as const,
+              payload: {
+                action: run.action,
+                ...(run.action === "edit" ? { editedQuery: run.editedQuery } : {}),
+              },
+            }
+      await agent.runAgent({ resume: [resumeEntry] }, subscriber)
+    } else {
+      await agent.runAgent({}, subscriber)
+    }
+
+    if (!finished && !aborted) {
+      fail("The connection closed before the answer finished.")
+    }
+  } catch (err) {
+    if (err instanceof AuthRequiredError) {
+      if (run.kind === "research") sessionStorage.setItem(PENDING_KEY, run.query)
+      store().setSignInOpen(true)
+      fail("Sign in to continue.")
+    } else if (aborted || (err instanceof Error && err.name === "AbortError")) {
+      if (run.kind === "resume") store().updateTurn(key, turnId, { status: "interrupted", errorMessage: "Stopped." })
+      else store().updateTurn(key, turnId, { status: "stopped" })
+    } else if (err instanceof HttpStatusError) {
+      if (err.status === 401) {
+        if (run.kind === "research") sessionStorage.setItem(PENDING_KEY, run.query)
         store().setSignInOpen(true)
         fail("Your session expired. Sign in again.")
-      } else if (res.status === 403) {
+      } else if (err.status === 403) {
         fail("This conversation is not available to your account.")
-      } else if (res.status === 429) {
+      } else if (err.status === 409) {
+        store().updateTurn(key, turnId, {
+          status: "terminated",
+          terminationReason: "This approval request was already resolved.",
+          interrupt: undefined,
+          errorMessage: undefined,
+        })
+      } else if (err.status === 429) {
         let code: "daily_limit_reached" | "service_busy" = "daily_limit_reached"
         let msg = "Daily limit reached."
-        try {
-          const b = await res.json()
-          if (b?.detail && typeof b.detail === "object") {
-            const detail = b.detail as { code?: string; limit?: number; resetsAt?: string }
-            if (detail.code === "service_busy" || detail.code === "daily_limit_reached") {
-              code = detail.code
-            }
-            if (code === "daily_limit_reached" && detail.limit && detail.resetsAt) {
-              store().setUsage({
-                limit: detail.limit,
-                used: detail.limit,
-                remaining: 0,
-                resetsAt: detail.resetsAt,
-              })
-              msg = `You have used all ${detail.limit} research queries for today.`
-            } else if (code === "service_busy") {
-              msg = "Too many people are using Lumen right now. Try again later."
-            }
+        const b = err.body as { detail?: { code?: string; limit?: number; resetsAt?: string } } | null
+        if (b?.detail && typeof b.detail === "object") {
+          const detail = b.detail
+          if (detail.code === "service_busy" || detail.code === "daily_limit_reached") {
+            code = detail.code
           }
-        } catch {}
+          if (code === "daily_limit_reached" && detail.limit && detail.resetsAt) {
+            store().setUsage({
+              limit: detail.limit,
+              used: detail.limit,
+              remaining: 0,
+              resetsAt: detail.resetsAt,
+            })
+            msg = `You have used all ${detail.limit} research queries for today.`
+          } else if (code === "service_busy") {
+            msg = "Too many people are using Lumen right now. Try again later."
+          }
+        }
         store().updateTurn(key, turnId, {
           status: "error",
           errorCode: code,
           errorMessage: msg,
         })
       } else {
-        let detail = ""
-        try {
-          const b = await res.json()
-          if (typeof b?.detail === "string") detail = b.detail
-        } catch {}
+        const b = err.body as { detail?: unknown } | null
+        const detail = typeof b?.detail === "string" ? b.detail : ""
         fail(detail || "The server could not process this request.")
       }
-      return
-    }
-
-    let finished = false
-    for await (const event of readEvents(res)) {
-      if (event.thread_id && key === NEW_CHAT_KEY) {
-        store().adoptThread(event.thread_id, firstQuery)
-        key = event.thread_id
-      }
-      if (handleEvent(key, turnId, event, fail)) finished = true
-    }
-    if (!finished) fail("The connection closed before the answer finished.")
-  } catch (err) {
-    if (err instanceof AuthRequiredError) {
-      store().setSignInOpen(true)
-      fail("Sign in to continue.")
-    } else if (controller.signal.aborted) {
-      if (run.kind === "resume") store().updateTurn(key, turnId, { status: "interrupted", errorMessage: "Stopped." })
-      else store().updateTurn(key, turnId, { status: "stopped" })
     } else if (err instanceof TokenError) {
       const details = process.env.NODE_ENV !== "production" ? ` Details: TokenError (status ${err.status ?? "network"})` : ""
       fail(`Could not start a secure session. Reload the page and sign in again.${details}`)
-    } else if (err instanceof NetworkError) {
-      const details = process.env.NODE_ENV !== "production" ? ` Details: NetworkError at ${err.url}` : ""
-      fail(`Could not reach the server. Check your connection and try again.${details}`)
+    } else if (err instanceof NetworkError || err instanceof TypeError) {
+      fail("Could not reach the server. Check your connection and try again.")
     } else {
       console.error("[lumen] unexpected error", err)
       const details = process.env.NODE_ENV !== "production" && err instanceof Error ? ` Details: ${err.message}` : ""
@@ -202,12 +176,16 @@ export async function resumeTurn(
   const s = store()
   const key = s.activeSessionId
   if (!key || s.activeStreams > 0) return
+  const turn = s.turnsBySession[key]?.find((t) => t.id === turnId)
+  const intr = turn?.interrupt as LumenInterruptPayload | undefined
+  const interruptId = intr?.id ?? ""
   s.updateTurn(key, turnId, {
     status: "streaming",
     errorMessage: undefined,
+    approvalDecision: action === "approve" ? "approved" : action === "reject" ? "rejected" : "edited",
     ...(action === "edit" ? { editedQuery } : {}),
   })
-  await runTurn(userId, key, turnId, { kind: "resume", threadId: key, action, editedQuery }, "")
+  await runTurn(userId, key, turnId, { kind: "resume", threadId: key, interruptId, action, editedQuery }, "")
 }
 
 export async function retryTurn(userId: string, turnId: string) {

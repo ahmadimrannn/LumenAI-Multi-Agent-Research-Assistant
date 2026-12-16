@@ -2,6 +2,7 @@ from agents.agents_state import AgentsState
 from config.llm import llm
 from langchain_core.messages import HumanMessage, AIMessage
 from event_logger import log_event
+from utils.extract_text import extract_text
 
 def direct_knowledge_agent(state: AgentsState):
   """
@@ -226,7 +227,7 @@ def direct_knowledge_agent(state: AgentsState):
   )
 
   response = llm.invoke([HumanMessage(content=direct_knowledge_agent_prompt)])
-  package = response.content[0]['text'] if response.content[0]['text'] else ""
+  package = extract_text(response)
 
   agent_message = f"""
     🧠 Direct Knowledge Agent completed.

@@ -1,5 +1,6 @@
 from typing import Any, Generator
 import traceback
+import uuid
 
 from utils.make_serializable import make_serializable
 from graph_builder import graph
@@ -71,15 +72,16 @@ def resume_graph_stream(
                 "retry_history": make_serializable(values.get("retry_history", [])),
             }
 
-    except Exception as e:
+    except Exception:
+        error_id = uuid.uuid4().hex[:8]
         tb = traceback.format_exc()
-        print("RESUME STREAM ERROR:", tb)
+        print(f"RESUME STREAM ERROR [thread_id={thread_id}, error_id={error_id}]:\n{tb}")
         yield {
             "type": "error",
             "status": "error",
             "thread_id": thread_id,
-            "error": str(e),
-            "detail": tb,
+            "error_id": error_id,
+            "error": f"Something went wrong. Please try again. (Reference: {error_id})",
         }
 
 

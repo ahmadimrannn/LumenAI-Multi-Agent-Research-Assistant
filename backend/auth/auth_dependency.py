@@ -6,6 +6,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 _SECRET = os.environ["BACKEND_JWT_SECRET"]
+if len(_SECRET.encode("utf-8")) < 32:
+    raise RuntimeError("BACKEND_JWT_SECRET must be at least 32 bytes")
 _ISSUER = "lumen-frontend"
 _AUDIENCE = "lumen-backend"
 

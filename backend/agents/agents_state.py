@@ -29,6 +29,7 @@ class AgentsState(TypedDict):
     extraction_failed: bool
 
     conflicts_analysis: list[dict]
+    conflict_analysis_failed: bool
 
     findings: str
 

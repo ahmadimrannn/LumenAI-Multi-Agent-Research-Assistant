@@ -35,6 +35,7 @@ def _build_initial_state(query: str) -> dict:
         "evidence_extracted": [],
         "extraction_failed": False,
         "conflicts_analysis": [],
+        "conflict_analysis_failed": False,
         "messages": [],
         "next_agent": "",
         "degraded": False,

@@ -16,6 +16,7 @@ def report_writer_agent(state: AgentsState):
   knowledge_content = state.get("knowledge_content", "")
   print("Knowledge Content", knowledge_content)
   conflicts_analysis = state.get("conflicts_analysis", "")
+  conflict_analysis_failed = state.get("conflict_analysis_failed", False)
   evidence_extracted = state.get("evidence_extracted", "")
   search_results = state.get("search_results", [])
   degraded = state.get("degraded", False)
@@ -76,6 +77,9 @@ def report_writer_agent(state: AgentsState):
     --------------------------------------------------
 
     CONFLICT ANALYSIS
+
+    Conflict Analysis Failed: {conflict_analysis_failed}
+    {"CRITICAL: The conflict check failed to run. State clearly in the report that the conflict check could not run. NEVER say 'no conflicts found'." if conflict_analysis_failed else ""}
 
     {conflicts_analysis}
 

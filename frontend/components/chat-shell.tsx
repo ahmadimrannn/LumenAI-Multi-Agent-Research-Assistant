@@ -8,9 +8,9 @@ import { ChatHeader } from "@/components/chat-header"
 import { EmptyState } from "@/components/empty-state"
 import { Thread } from "@/components/thread"
 
-export function ChatShell() {
+export function ChatShell({ previewMode = false }: { previewMode?: boolean } = {}) {
   const { data: session } = useSession()
-  const isSignedIn = !!session?.user?.id
+  const isSignedIn = previewMode || !!session?.user?.id
 
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const turnsBySession = useChatStore((s) => s.turnsBySession)

@@ -1,7 +1,7 @@
 "use client"
-import Image from "next/image"
 import { useSession } from "next-auth/react"
 import { Composer } from "@/components/composer"
+import { LumenMark } from "@/components/lumen-mark"
 import { requestSignIn, sendMessage } from "@/lib/chat-actions"
 
 const STARTER_PROMPTS = [
@@ -26,14 +26,7 @@ export function EmptyState() {
     <div className="flex flex-1 flex-col items-center justify-center px-4 -mt-8 w-full">
       <div className="flex flex-col items-center text-center max-w-[720px] mx-auto w-full mb-8">
         <h1 className="flex flex-wrap items-center justify-center gap-3 sm:gap-4 font-heading font-medium tracking-tight text-3xl sm:text-5xl text-foreground">
-          <Image
-            src="/logo.png"
-            alt="Lumen Logo"
-            width={52}
-            height={52}
-            className="size-10 sm:size-12 object-contain shrink-0"
-            priority
-          />
+          <LumenMark className="size-10 sm:size-12" size={52} />
           <span>Let&apos;s ace your research!</span>
         </h1>
         <p className="mt-3 text-base text-muted-foreground max-w-[28rem] leading-relaxed">

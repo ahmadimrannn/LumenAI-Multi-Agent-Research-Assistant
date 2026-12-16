@@ -20,7 +20,10 @@ export const metadata: Metadata = {
   title: "Lumen",
   description: "Research agent that investigates topics, checks sources, and writes reports.",
   icons: {
-    icon: "/logo.png",
+    icon: [
+      { url: "/light-mode-logo.png", media: "(prefers-color-scheme: light)" },
+      { url: "/dark-mode-lumen-logo.png", media: "(prefers-color-scheme: dark)" },
+    ],
   },
 }
 

@@ -190,6 +190,7 @@ def _sse_stream(
 
             loop.run_in_executor(None, run_stream)
 
+            last_emit = loop.time()
             while True:
                 if request is not None and await request.is_disconnected():
                     cancel_event.set()
@@ -197,9 +198,13 @@ def _sse_stream(
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=1.0)
                 except asyncio.TimeoutError:
+                    if loop.time() - last_emit >= 15.0:
+                        last_emit = loop.time()
+                        yield ": keepalive\n\n"
                     continue
                 if event is None:
                     break
+                last_emit = loop.time()
                 yield f"data: {json.dumps(event)}\n\n"
 
             yield "data: [DONE]\n\n"

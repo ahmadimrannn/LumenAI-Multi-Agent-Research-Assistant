@@ -91,8 +91,8 @@ def source_critic_agent(state: AgentsState):
     verdicts = []
     parse_failed = True
 
-  # Fail-open: if the critic itself breaks, don't silently lose all sources —
-  # that would be a worse failure than skipping critique entirely.
+  # Fail-open: if the critic itself breaks or discards every single source, don't
+  # silently lose all sources — that would trigger a false extraction failure.
   if parse_failed or len(verdicts) == 0:
     filtered_search_results = search_results
     kept_count = len(search_results)
@@ -124,8 +124,18 @@ def source_critic_agent(state: AgentsState):
               source_verdicts[source["url"]] = reason_txt
           discarded.append({"url": source.get("url", ""), "reason": reason_txt})
 
-      kept_count = len(filtered_search_results)
-      discarded_count = len(discarded)
+    if len(filtered_search_results) == 0 and len(search_results) > 0:
+      filtered_search_results = search_results
+      critic_failed = True
+      log_event(
+        service="lumen", event_type="source_critic_all_discarded", severity="warning",
+        node_or_route="source_critic",
+        message="Source critic discarded all sources — failing open with all sources.",
+        context={"sources_in": len(search_results)},
+      )
+
+    kept_count = len(filtered_search_results)
+    discarded_count = 0 if critic_failed else len(discarded)
   
   agent_message = f"""
     🧪 Source Critic completed {"with PARSE FAILURE — all sources passed through unfiltered" if critic_failed else "successfully"}.

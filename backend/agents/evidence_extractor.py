@@ -8,6 +8,40 @@ from event_logger import log_event
 from utils.extract_text import extract_text
 
 
+def _parse_evidence_json(raw_content: str):
+    """Parse JSON array from model output, tolerating prose wrappers or dict envelopes."""
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content.strip(), flags=re.MULTILINE).strip()
+    candidates = [cleaned]
+    arr_start, arr_end = cleaned.find("["), cleaned.rfind("]")
+    if arr_start != -1 and arr_end > arr_start:
+        candidates.append(cleaned[arr_start:arr_end + 1])
+    obj_start, obj_end = cleaned.find("{"), cleaned.rfind("}")
+    if obj_start != -1 and obj_end > obj_start:
+        candidates.append(cleaned[obj_start:obj_end + 1])
+
+    last_err = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, list):
+                return parsed, None
+            if isinstance(parsed, dict):
+                for key in ("sources", "results", "items", "data", "evidence"):
+                    val = parsed.get(key)
+                    if isinstance(val, list):
+                        if key == "evidence" and "source_index" in parsed:
+                            return [parsed], None
+                        return val, None
+                if "source_index" in parsed or "source_url" in parsed:
+                    return [parsed], None
+            return None, f"Unexpected JSON root type: {type(parsed).__name__}"
+        except json.JSONDecodeError as e:
+            last_err = e
+    return None, last_err or "Empty response"
+
+
 def _chunk(lst, size):
     for i in range(0, len(lst), size):
         yield lst[i:i + size]
@@ -78,23 +112,19 @@ Return ONLY JSON. No markdown. No explanations.
         ])
         raw_content = extract_text(response).strip()
     except Exception as e:
+        print(f"--- CHUNK LLM FAILURE (start_index={start_index}): {type(e).__name__}: {e} ---")
         log_event(
             service="lumen", event_type="chunk_llm_failure", severity="warning",
             node_or_route="evidence_extractor",
-            message=f"Chunk LLM call failed at start_index={start_index}: {e}",
+            message=f"Chunk LLM call failed at start_index={start_index}: {type(e).__name__}: {e}",
             context={"start_index": start_index},
         )
         return [], True
-    raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
-    try:
-      parsed = json.loads(raw_content)
-      if not isinstance(parsed, list):
-        return [], True
-      return parsed, False
-    except json.JSONDecodeError as e:
+    parsed, parse_err = _parse_evidence_json(raw_content)
+    if parsed is None:
       print(f"--- CHUNK PARSE FAILURE (start_index={start_index}) ---")
-      print(f"Error: {e}")
+      print(f"Error: {parse_err}")
       print(f"Raw content length: {len(raw_content)} chars")
       print(f"Last 300 chars: {raw_content[-300:]}")
       print(f"First 300 chars: {raw_content[:300]}")
@@ -102,10 +132,12 @@ Return ONLY JSON. No markdown. No explanations.
       log_event(
         service="lumen", event_type="chunk_parse_failure", severity="warning",
         node_or_route="evidence_extractor",
-        message=f"Chunk parse failure at start_index={start_index}: {e}",
+        message=f"Chunk parse failure at start_index={start_index}: {parse_err}",
         context={"raw_content_len": len(raw_content), "raw_tail": raw_content[-300:]},
       )
       return [], True
+
+    return parsed, False
 
 
 def evidence_extractor_agent(state: AgentsState):
@@ -115,7 +147,24 @@ def evidence_extractor_agent(state: AgentsState):
     original_query = state.get("original_query", "")
     search_results = state.get("search_results", [])
 
-    CHUNK_SIZE = 5
+    if not search_results:
+      print("Evidence Extractor failed ❌: no search results provided.")
+      log_event(
+        service="lumen", event_type="total_extraction_failure", severity="critical",
+        node_or_route="evidence_extractor",
+        message="No search results available for evidence extraction — degraded=True",
+        context={"sources_attempted": 0},
+      )
+      return {
+        "messages": [AIMessage(content="Evidence Extraction failed ❌. No usable evidence extracted. Next Agent -> report_writer")],
+        "extraction_failed": True,
+        "evidence_extracted": [],
+        "degraded": True,
+        "next_agent": "report_writer",
+        "route": "report_writer",
+      }
+
+    CHUNK_SIZE = 3
     chunks = list(_chunk(search_results, CHUNK_SIZE))
     total_chunks = len(chunks)
     all_evidence = []
@@ -133,12 +182,25 @@ def evidence_extractor_agent(state: AgentsState):
         pass
       start_index = i * CHUNK_SIZE
       chunk_evidence, chunk_failed = _extract_chunk(original_query, chunk, start_index)
+      if chunk_failed and len(chunk) > 1:
+        # Retry each source individually so one oversized/slow source doesn't drop the whole chunk
+        chunk_evidence = []
+        sub_any_failed = False
+        for offset, single_src in enumerate(chunk):
+          sub_ev, sub_failed = _extract_chunk(original_query, [single_src], start_index + offset)
+          if sub_failed:
+            sub_any_failed = True
+          else:
+            chunk_evidence.extend(sub_ev)
+        chunk_failed = sub_any_failed and len(chunk_evidence) == 0
+        if sub_any_failed:
+          any_chunk_failed = True
       if chunk_failed:
         any_chunk_failed = True
         log_event(
           service="lumen", event_type="partial_extraction_failure", severity="warning",
           node_or_route="evidence_extractor",
-          message="Some chunks failed to parse — zero evidence extracted, degraded=True",
+          message="Some chunks failed to parse — partial/zero evidence extracted, degraded=True",
           context={"sources_attempted": len(search_results)},
         )
       else:
@@ -149,6 +211,7 @@ def evidence_extractor_agent(state: AgentsState):
     extraction_failed = (evidence_count == 0)
 
     if extraction_failed == True:
+      print(f"Evidence Extractor failed ❌ (sources_attempted={len(search_results)})")
       log_event(
         service="lumen", event_type="total_extraction_failure", severity="critical",
         node_or_route="evidence_extractor",

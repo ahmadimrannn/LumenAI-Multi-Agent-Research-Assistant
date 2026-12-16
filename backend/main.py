@@ -392,13 +392,31 @@ async def resume_research(
         )
 
     ticket: QuotaTicket | None = None
+    edited_query_clean: str | None = None
     if body.action == "edit":
         edited_query = body.edited_query.strip()
+        edited_query_clean = edited_query
         if len(edited_query) > MAX_QUERY_CHARS:
             raise HTTPException(
                 status_code=422,
                 detail=f"Query exceeds maximum allowed length of {MAX_QUERY_CHARS} characters.",
             )
+        hit = await run_in_threadpool(get_cached, edited_query)
+        if hit is not None:
+            try:
+                await run_in_threadpool(ensure_session_row, user_id, body.thread_id, edited_query)
+                await run_in_threadpool(seed_thread_from_cache, body.thread_id, edited_query, hit["payload"])
+                usage = await run_in_threadpool(get_usage, user_id)
+                return _sse_stream(
+                    generator_factory=lambda: cached_events(body.thread_id, hit),
+                    thread_id=body.thread_id,
+                    log_route="/research/resume",
+                    log_context={"user_id": user_id, "thread_id": body.thread_id, "action": "edit", "cached": True},
+                    request=request,
+                    extra_headers=usage_headers(usage),
+                )
+            except Exception as ex:
+                print("Cache hit handling failed on edit resume, falling back to pipeline:", ex)
         try:
             quota = await run_in_threadpool(consume_quota, user_id)
         except QuotaExceeded as e:
@@ -413,6 +431,13 @@ async def resume_research(
     else:
         usage = await run_in_threadpool(get_usage, user_id)
         extra_hdrs = usage_headers(usage)
+
+    def on_completed(event: dict[str, Any]):
+        if edited_query_clean and is_cacheable(event):
+            try:
+                put_cached(edited_query_clean, event)
+            except Exception as ex:
+                print("put_cached failed on edit resume:", ex)
 
     def on_error(event: dict[str, Any]):
         if ticket:
@@ -429,7 +454,7 @@ async def resume_research(
                 action=body.action,
                 edited_query=body.edited_query,
             ),
-            on_completed=None,
+            on_completed=on_completed if edited_query_clean else None,
             on_error=on_error,
             on_exception=on_exception,
         )

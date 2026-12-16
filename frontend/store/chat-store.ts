@@ -46,6 +46,8 @@ interface ChatState {
   adoptThread: (threadId: string, title: string) => void
   mergeServerSessions: (list: Session[]) => void
   touchSession: (id: string) => void
+  renameSessionLocal: (id: string, title: string) => void
+  removeSessionLocal: (id: string) => void
   normalizeStaleStreams: () => void
   resetInMemory: () => void
   registerController: (turnId: string, abortFn: () => void) => void
@@ -153,6 +155,24 @@ export const useChatStore = create<ChatState>()(
             .map((x) => (x.id === id ? { ...x, updatedAt: new Date().toISOString() } : x))
             .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
         })),
+
+      renameSessionLocal: (id, title) =>
+        set((s) => ({
+          sessions: s.sessions.map((x) => (x.id === id ? { ...x, title } : x)),
+        })),
+
+      removeSessionLocal: (id) =>
+        set((s) => {
+          const restTurns = { ...s.turnsBySession }
+          delete restTurns[id]
+          const isCurrent = s.activeSessionId === id
+          return {
+            sessions: s.sessions.filter((x) => x.id !== id),
+            turnsBySession: restTurns,
+            activeSessionId: isCurrent ? null : s.activeSessionId,
+            canvasTurnId: isCurrent ? null : s.canvasTurnId,
+          }
+        }),
 
       normalizeStaleStreams: () =>
         set((s) => {

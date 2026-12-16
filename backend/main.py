@@ -27,7 +27,7 @@ from agui_stream import (
 from executor import seed_thread_from_cache
 from graph_builder import graph
 from event_logger import log_event
-from config.database_config import pool
+from config.database_config import checkpointer, pool
 from auth import get_verified_user_id
 from database import (
     user_scoped_connection,
@@ -70,7 +70,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
     expose_headers=["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After"],
 )
@@ -132,6 +132,51 @@ async def list_sessions(user_id: str = Depends(get_verified_user_id)):
             for r in rows
         ]
     }
+
+
+class SessionRenameRequest(BaseModel):
+    title: str
+
+
+@app.patch("/sessions/{thread_id}")
+async def rename_session(
+    thread_id: str,
+    body: SessionRenameRequest,
+    user_id: str = Depends(get_verified_user_id),
+):
+    title = (body.title or "").strip()[:120]
+    if not title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty.")
+    await run_in_threadpool(assert_thread_owned, user_id, thread_id)
+
+    def _update():
+        with user_scoped_connection(user_id) as conn:
+            conn.execute(
+                "UPDATE chat_sessions SET title = %s, updated_at = now() WHERE thread_id = %s AND user_id = %s",
+                (title, thread_id, user_id),
+            )
+
+    await run_in_threadpool(_update)
+    return {"id": thread_id, "title": title}
+
+
+@app.delete("/sessions/{thread_id}")
+async def delete_session(
+    thread_id: str,
+    user_id: str = Depends(get_verified_user_id),
+):
+    await run_in_threadpool(assert_thread_owned, user_id, thread_id)
+
+    def _delete():
+        with user_scoped_connection(user_id) as conn:
+            conn.execute(
+                "DELETE FROM chat_sessions WHERE thread_id = %s AND user_id = %s",
+                (thread_id, user_id),
+            )
+        checkpointer.delete_thread(thread_id)
+
+    await run_in_threadpool(_delete)
+    return {"deleted": True, "id": thread_id}
 
 
 @app.get("/usage")

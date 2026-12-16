@@ -79,6 +79,20 @@ export async function fetchSessions(userId: string): Promise<Session[]> {
   return body.sessions
 }
 
+export async function renameSession(userId: string, threadId: string, title: string): Promise<void> {
+  const res = await apiFetch(
+    `/sessions/${encodeURIComponent(threadId)}`,
+    { method: "PATCH", body: JSON.stringify({ title }) },
+    userId,
+  )
+  if (!res.ok) throw new Error(`Rename failed with ${res.status}`)
+}
+
+export async function deleteSession(userId: string, threadId: string): Promise<void> {
+  const res = await apiFetch(`/sessions/${encodeURIComponent(threadId)}`, { method: "DELETE" }, userId)
+  if (!res.ok) throw new Error(`Delete failed with ${res.status}`)
+}
+
 export function readUsageHeaders(res: Response): Usage | null {
   const limitStr = res.headers.get("X-RateLimit-Limit")
   const remainingStr = res.headers.get("X-RateLimit-Remaining")

@@ -4,6 +4,12 @@ import threading
 import requests
 from config.settings import AUTO_TRIGGER_SEVERITIES, SENTRYLOOP_INTERNAL_INVOKE_URL, SKIP_AUTO_TRIGGER_FOR, MAX_TRIGGERS_PER_HOUR, COOLDOWN_MINUTES
 
+def _count_val(row):
+    if row is None:
+        return 0
+    return row["count"] if isinstance(row, dict) else row[0]
+
+
 def maybe_trigger_investigation(conn, service: str, severity: str, node_or_route: str | None, event_type: str = "", message: str = "", context: dict | None = None):
 
     if service in SKIP_AUTO_TRIGGER_FOR:
@@ -21,7 +27,7 @@ def maybe_trigger_investigation(conn, service: str, severity: str, node_or_route
                 "SELECT COUNT(*) FROM trigger_locks WHERE created_at > NOW() - INTERVAL '1 hour'"
             )
 
-            (recent_count,) = cur.fetchone()
+            recent_count = _count_val(cur.fetchone())
             if recent_count >= MAX_TRIGGERS_PER_HOUR:
                 print(f"[sentryloop_trigger] hit global cap ({recent_count}/hr), skipping {service}/{key}")
                 return

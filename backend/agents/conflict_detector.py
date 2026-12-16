@@ -150,8 +150,11 @@ No explanations.
 No additional text.
 """
 
-  response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
-  raw_content = extract_text(response).strip()
+  try:
+    response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
+    raw_content = extract_text(response).strip()
+  except Exception:
+    raw_content = ""
   raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
   try:

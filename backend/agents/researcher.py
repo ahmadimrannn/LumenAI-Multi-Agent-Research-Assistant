@@ -42,8 +42,11 @@ def researcher_agent(state: AgentsState):
       Return ONLY the rewritten query string, nothing else.
     """
 
-    response = llm.invoke([HumanMessage(content=new_query_prompt)])
-    refined_query = extract_text(response).strip() or previous_query
+    try:
+      response = llm.invoke([HumanMessage(content=new_query_prompt)])
+      refined_query = extract_text(response).strip() or previous_query
+    except Exception:
+      refined_query = previous_query
     result = invoke_tavily(query=refined_query)
 
     agent_message = f"Here are the search results based on the query {refined_query}. \n\n 🔍 Search Results: {result[:2]}"

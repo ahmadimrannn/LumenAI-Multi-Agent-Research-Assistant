@@ -2,6 +2,7 @@ from agents.agents_state import AgentsState
 from config.llm import llm
 from langchain_core.messages import HumanMessage, AIMessage
 from event_logger import log_event
+from utils.extract_text import extract_text
 import json
 import re
 
@@ -333,7 +334,7 @@ def query_classifier_agent(state: AgentsState):
   """
   
   response = llm.invoke([HumanMessage(content=query_classifier_prompt)])
-  raw_content = response.content[0]['text'].strip()
+  raw_content = extract_text(response).strip()
   raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
   try:

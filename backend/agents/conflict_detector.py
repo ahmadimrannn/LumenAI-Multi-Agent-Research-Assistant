@@ -4,6 +4,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 import json
 import re
 from event_logger import log_event
+from utils.extract_text import extract_text
 
 def conflicts_analysis_agent(state: AgentsState):
   """Compare the extracted evidences to find conflicts between sources."""
@@ -150,7 +151,7 @@ No additional text.
 """
 
   response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
-  raw_content = response.content[0]['text'].strip()
+  raw_content = extract_text(response).strip()
   raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
   try:

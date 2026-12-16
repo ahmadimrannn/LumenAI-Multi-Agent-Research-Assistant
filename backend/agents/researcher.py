@@ -5,6 +5,7 @@ from utils.tavily_invoke import invoke_tavily
 from config.llm import llm
 from langchain_core.messages import HumanMessage
 from event_logger import log_event
+from utils.extract_text import extract_text
 
 load_dotenv()
 
@@ -42,7 +43,7 @@ def researcher_agent(state: AgentsState):
     """
 
     response = llm.invoke([HumanMessage(content=new_query_prompt)])
-    refined_query = response.content[0]['text']
+    refined_query = extract_text(response).strip() or previous_query
     result = invoke_tavily(query=refined_query)
 
     agent_message = f"Here are the search results based on the query {refined_query}. \n\n 🔍 Search Results: {result[:2]}"

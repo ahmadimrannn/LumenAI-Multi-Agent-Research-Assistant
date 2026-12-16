@@ -3,6 +3,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from .agents_state import AgentsState
 from config.llm import llm
 from event_logger import log_event
+from utils.extract_text import extract_text
 
 load_dotenv()
 
@@ -343,7 +344,7 @@ def report_writer_agent(state: AgentsState):
 
 
   report_writer_llm_response = llm.invoke([HumanMessage(content=report_writer_prompt)])
-  findings = report_writer_llm_response.content[0]['text']
+  findings = extract_text(report_writer_llm_response)
 
   leak_marker = [
     "MANDATORY FIRST ELEMENT OF YOUR OUTPUT",

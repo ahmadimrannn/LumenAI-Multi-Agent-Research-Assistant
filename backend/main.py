@@ -355,6 +355,17 @@ async def resume_research(
 
     await run_in_threadpool(assert_thread_owned, user_id, body.thread_id)
 
+    config = {"configurable": {"thread_id": body.thread_id}}
+    current_state = await run_in_threadpool(graph.get_state, config)
+    has_pending_interrupt = bool(current_state.next) and any(
+        getattr(task, "interrupts", None) for task in (current_state.tasks or [])
+    )
+    if not has_pending_interrupt:
+        raise HTTPException(
+            status_code=409,
+            detail="This conversation is not waiting for approval.",
+        )
+
     ticket: QuotaTicket | None = None
     if body.action == "edit":
         edited_query = body.edited_query.strip()

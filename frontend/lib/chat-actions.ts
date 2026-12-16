@@ -103,6 +103,13 @@ async function runTurn(userId: string, sessionKey: string, turnId: string, run: 
         fail("Your session expired. Sign in again.")
       } else if (res.status === 403) {
         fail("This conversation is not available to your account.")
+      } else if (res.status === 409) {
+        store().updateTurn(key, turnId, {
+          status: "terminated",
+          terminationReason: "This approval request was already resolved.",
+          interrupt: undefined,
+          errorMessage: undefined,
+        })
       } else if (res.status === 429) {
         let code: "daily_limit_reached" | "service_busy" = "daily_limit_reached"
         let msg = "Daily limit reached."

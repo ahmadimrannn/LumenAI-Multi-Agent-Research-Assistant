@@ -4,6 +4,7 @@ import type { Turn } from "@/lib/types"
 import { useChatStore } from "@/store/chat-store"
 import { MarkdownReport } from "@/components/markdown-report"
 import { SourcesSummaryRow } from "@/components/sources-summary-row"
+import { HonestyStates } from "@/components/honesty-states"
 import { Button } from "@/components/ui/button"
 
 interface ReportViewProps {
@@ -44,6 +45,7 @@ export function ReportView({ turn }: ReportViewProps) {
       )}
 
       <div className={isResearch ? "lg:hidden" : ""}>
+        <HonestyStates turn={turn} showSections={true} />
         <MarkdownReport content={turn.response} sources={turn.sources} turnId={turn.id} />
       </div>
     </div>

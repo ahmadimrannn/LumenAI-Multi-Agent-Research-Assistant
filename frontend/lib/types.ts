@@ -11,7 +11,7 @@ export type CompletedEvent = {
   degraded?: boolean
   [key: string]: unknown
 }
-export type ErrorEvent = { type: "error"; status: "error"; thread_id: string; error: string; detail?: string }
+export type ErrorEvent = { type: "error"; status: "error"; thread_id: string; error: string; error_id?: string }
 export type LumenEvent = NodeUpdateEvent | InterruptedEvent | CompletedEvent | ErrorEvent
 
 export type TurnStatus = "streaming" | "completed" | "interrupted" | "terminated" | "error" | "stopped"

@@ -52,8 +52,17 @@ export function ApprovalCard({ turn, userId }: ApprovalCardProps) {
     }
 
     if (typeof payload === "object" && !Array.isArray(payload)) {
-      const stringEntries = Object.entries(payload as Record<string, unknown>).filter(
-        ([, v]) => typeof v === "string",
+      const obj = payload as Record<string, unknown>
+      const meta = (obj.metadata && typeof obj.metadata === "object" ? obj.metadata : null) as Record<string, unknown> | null
+      const displayObj: Record<string, unknown> = meta
+        ? {
+            query: meta.query,
+            classifier_reason: meta.classifierReason,
+            message: obj.message,
+          }
+        : obj
+      const stringEntries = Object.entries(displayObj).filter(
+        ([, v]) => typeof v === "string" && v.length > 0,
       ) as [string, string][]
 
       if (stringEntries.length > 0) {

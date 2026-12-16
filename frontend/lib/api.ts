@@ -21,13 +21,13 @@ export function clearTokenCache() {
   cached = null
 }
 
-function apiBase(): string {
+export function apiBase(): string {
   const raw = process.env.NEXT_PUBLIC_API_URL
   if (!raw) throw new Error("NEXT_PUBLIC_API_URL is not set")
   return raw.replace(/\/+$/, "")
 }
 
-async function getBackendToken(userId: string, forceRefresh = false): Promise<string> {
+export async function getBackendToken(userId: string, forceRefresh = false): Promise<string> {
   const now = Date.now()
   if (!forceRefresh && cached && cached.userId === userId && cached.expiresAt - now > 30_000) return cached.token
 

@@ -20,7 +20,7 @@ const userScopedStorage: StateStorage = {
   },
 }
 
-const controllers = new Map<string, AbortController>()
+const controllers = new Map<string, () => void>()
 
 interface ChatState {
   sessions: Session[]
@@ -36,13 +36,14 @@ interface ChatState {
   setUsage: (u: Usage | null) => void
   appendTurn: (key: string, turn: Turn) => void
   updateTurn: (key: string, turnId: string, patch: Partial<Turn>) => void
+  appendResponseDelta: (key: string, turnId: string, delta: string) => void
   addProgressStep: (key: string, turnId: string, node: string) => void
   adoptThread: (threadId: string, title: string) => void
   mergeServerSessions: (list: Session[]) => void
   touchSession: (id: string) => void
   normalizeStaleStreams: () => void
   resetInMemory: () => void
-  registerController: (turnId: string, controller: AbortController) => void
+  registerController: (turnId: string, abortFn: () => void) => void
   releaseController: (turnId: string) => void
   abortTurn: (turnId: string) => void
   abortAll: () => void
@@ -79,6 +80,20 @@ export const useChatStore = create<ChatState>()(
             turnsBySession: {
               ...s.turnsBySession,
               [key]: list.map((t) => (t.id === turnId ? { ...t, ...patch } : t)),
+            },
+          }
+        }),
+
+      appendResponseDelta: (key, turnId, delta) =>
+        set((s) => {
+          const list = s.turnsBySession[key]
+          if (!list) return s
+          return {
+            turnsBySession: {
+              ...s.turnsBySession,
+              [key]: list.map((t) =>
+                t.id === turnId ? { ...t, response: (t.response ?? "") + delta } : t,
+              ),
             },
           }
         }),
@@ -155,8 +170,8 @@ export const useChatStore = create<ChatState>()(
           usage: null,
         }),
 
-      registerController: (turnId, controller) => {
-        controllers.set(turnId, controller)
+      registerController: (turnId, abortFn) => {
+        controllers.set(turnId, abortFn)
         set({ activeStreams: controllers.size })
       },
       releaseController: (turnId) => {
@@ -164,17 +179,38 @@ export const useChatStore = create<ChatState>()(
         set({ activeStreams: controllers.size })
       },
       abortTurn: (turnId) => {
-        controllers.get(turnId)?.abort()
+        controllers.get(turnId)?.()
       },
       abortAll: () => {
-        controllers.forEach((c) => c.abort())
+        controllers.forEach((fn) => fn())
         controllers.clear()
         set({ activeStreams: 0 })
       },
     }),
     {
       name: "lumen-chat",
-      version: 1,
+      version: 2,
+      migrate: (persistedState: unknown) => {
+        const s = (persistedState && typeof persistedState === "object" ? persistedState : {}) as {
+          sessions?: Session[]
+          turnsBySession?: Record<string, Turn[]>
+        }
+        const turnsBySession: Record<string, Turn[]> = {}
+        for (const [k, list] of Object.entries(s.turnsBySession ?? {})) {
+          turnsBySession[k] = Array.isArray(list)
+            ? list.map((t) => ({
+                ...t,
+                progressSteps: Array.isArray(t.progressSteps) ? t.progressSteps : [],
+                pipeline: Array.isArray(t.pipeline) ? t.pipeline : undefined,
+                sources: Array.isArray(t.sources) ? t.sources : undefined,
+              }))
+            : []
+        }
+        return {
+          sessions: Array.isArray(s.sessions) ? s.sessions : [],
+          turnsBySession,
+        }
+      },
       storage: createJSONStorage(() => userScopedStorage),
       partialize: (s) => ({ sessions: s.sessions, turnsBySession: s.turnsBySession }),
       skipHydration: true,

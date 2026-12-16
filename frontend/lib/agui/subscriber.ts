@@ -28,14 +28,50 @@ function applyAgentStateToTurn(state: LumenAgentState): Partial<Turn> {
 
 export function createLumenSubscriber({ getKey, turnId, onFinished }: SubscriberOpts): AgentSubscriber {
   const store = () => useChatStore.getState()
+  let pendingDelta = ""
+  let rafId: number | null = null
+
+  const flushDelta = () => {
+    if (rafId !== null && typeof cancelAnimationFrame !== "undefined") {
+      cancelAnimationFrame(rafId)
+      rafId = null
+    }
+    if (pendingDelta) {
+      const toFlush = pendingDelta
+      pendingDelta = ""
+      store().appendResponseDelta(getKey(), turnId, toFlush)
+    }
+  }
 
   return {
     onStepStartedEvent: ({ event }) => {
       store().addProgressStep(getKey(), turnId, event.stepName)
     },
 
+    onTextMessageStartEvent: () => {
+      const key = getKey()
+      const turn = store().turnsBySession[key]?.find((t) => t.id === turnId)
+      if (turn?.state?.route === "research") {
+        store().openCanvas(turnId, "report")
+      }
+    },
+
     onTextMessageContentEvent: ({ event }) => {
-      store().appendResponseDelta(getKey(), turnId, event.delta)
+      pendingDelta += event.delta
+      if (typeof requestAnimationFrame === "undefined") {
+        flushDelta()
+        return
+      }
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          flushDelta()
+        })
+      }
+    },
+
+    onTextMessageEndEvent: () => {
+      flushDelta()
     },
 
     onActivitySnapshotEvent: ({ event }) => {
@@ -64,6 +100,7 @@ export function createLumenSubscriber({ getKey, turnId, onFinished }: Subscriber
     },
 
     onRunFinishedEvent: ({ event, state }) => {
+      flushDelta()
       const key = getKey()
       if (state && typeof state === "object") {
         store().updateTurn(key, turnId, applyAgentStateToTurn(state as LumenAgentState))
@@ -97,6 +134,7 @@ export function createLumenSubscriber({ getKey, turnId, onFinished }: Subscriber
     },
 
     onRunErrorEvent: ({ event }) => {
+      flushDelta()
       store().updateTurn(getKey(), turnId, {
         status: "error",
         errorMessage: event.message || "Something went wrong.",

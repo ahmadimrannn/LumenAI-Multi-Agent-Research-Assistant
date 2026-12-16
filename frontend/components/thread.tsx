@@ -4,6 +4,7 @@ import type { Turn } from "@/lib/types"
 import { useChatStore } from "@/store/chat-store"
 import { TurnView } from "@/components/turn-view"
 import { Composer } from "@/components/composer"
+import { ReportCanvas } from "@/components/report-canvas"
 
 interface ThreadProps {
   turns: Turn[]
@@ -61,26 +62,7 @@ export function Thread({ turns }: ThreadProps) {
         </div>
       </div>
 
-      {canvasTurn && (
-        <aside
-          aria-label="Report canvas"
-          className="hidden lg:flex w-[45vw] max-w-[680px] min-w-[380px] shrink-0 flex-col border-l border-border bg-card h-full overflow-hidden"
-        >
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <span className="font-heading text-sm font-medium truncate">{canvasTurn.query}</span>
-            <button
-              type="button"
-              onClick={closeCanvas}
-              className="text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded border border-border"
-            >
-              Close
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto p-5 text-sm leading-relaxed">
-            {canvasTurn.response || "Preparing report..."}
-          </div>
-        </aside>
-      )}
+      {canvasTurn && <ReportCanvas turn={canvasTurn} />}
     </div>
   )
 }

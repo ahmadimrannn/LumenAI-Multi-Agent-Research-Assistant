@@ -112,10 +112,8 @@ def graph_executor_stream(
         is_continuation = bool(existing.values)
 
         if is_continuation:
-            input_state = {
-                "query": query,
-                "messages": [{"role": "user", "content": query}],
-            }
+            input_state = _build_initial_state(query)
+            input_state["messages"] = [{"role": "user", "content": query}]
         else:
             input_state = _build_initial_state(query)
 

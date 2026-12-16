@@ -163,6 +163,9 @@
     background: none;
     color: var(--muted-foreground);
   }
+  .animate-pulse {
+    animation: none;
+  }
 }
 
 @layer base {

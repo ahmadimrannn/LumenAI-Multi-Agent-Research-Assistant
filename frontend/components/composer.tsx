@@ -93,6 +93,7 @@ export function Composer({ isDocked = false, className }: ComposerProps) {
         <div className="flex flex-col gap-2">
           <textarea
             ref={textareaRef}
+            aria-label="Research query"
             rows={1}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

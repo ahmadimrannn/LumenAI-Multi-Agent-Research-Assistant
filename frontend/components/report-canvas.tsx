@@ -91,14 +91,16 @@ export function ReportCanvas({ turn }: { turn: Turn }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-4 border-b border-border px-4 text-xs shrink-0" role="tablist">
+      <div className="flex items-center gap-4 border-b border-border px-4 text-xs shrink-0" role="tablist" aria-label="Report sections">
         <button
           type="button"
           role="tab"
+          id="tab-report"
+          aria-controls="panel-report"
           aria-selected={canvasTab === "report"}
           onClick={() => openCanvas(turn.id, "report")}
           className={cn(
-            "py-2.5 border-b-2 transition-colors font-medium",
+            "py-2.5 border-b-2 transition-colors font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             canvasTab === "report"
               ? "border-primary text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
@@ -109,10 +111,12 @@ export function ReportCanvas({ turn }: { turn: Turn }) {
         <button
           type="button"
           role="tab"
+          id="tab-sources"
+          aria-controls="panel-sources"
           aria-selected={canvasTab === "sources"}
           onClick={() => openCanvas(turn.id, "sources")}
           className={cn(
-            "py-2.5 border-b-2 transition-colors font-medium",
+            "py-2.5 border-b-2 transition-colors font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             canvasTab === "sources"
               ? "border-primary text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
@@ -122,7 +126,12 @@ export function ReportCanvas({ turn }: { turn: Turn }) {
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5">
+      <div
+        role="tabpanel"
+        id={canvasTab === "report" ? "panel-report" : "panel-sources"}
+        aria-labelledby={canvasTab === "report" ? "tab-report" : "tab-sources"}
+        className="flex-1 overflow-y-auto p-5"
+      >
         {canvasTab === "report" ? (
           turn.response ? (
             <>

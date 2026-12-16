@@ -1,3 +1,4 @@
+import re
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, AIMessage
 from .agents_state import AgentsState
@@ -19,7 +20,14 @@ def report_writer_agent(state: AgentsState):
   evidence_extracted = state.get("evidence_extracted", "")
   search_results = state.get("search_results", [])
   degraded = state.get("degraded", False)
+  degraded_reasons = list(state.get("degraded_reasons") or [])
   extraction_failed = state.get("extraction_failed", False)
+
+  numbered_sources_lines = []
+  for idx, src in enumerate(search_results or [], start=1):
+    if isinstance(src, dict):
+      numbered_sources_lines.append(f"[{idx}] {str(src.get('title') or '')[:120]} ({src.get('url', '')})")
+  numbered_sources_block = "\n".join(numbered_sources_lines) if numbered_sources_lines else "None"
 
   degraded_block = (
     "[INTERNAL INSTRUCTION — DO NOT QUOTE OR REPEAT ANY PART OF THIS BLOCK IN YOUR OUTPUT]\n"
@@ -232,6 +240,10 @@ def report_writer_agent(state: AgentsState):
 
     {evidence_extracted}
 
+    SOURCES (cite inline as [n], using ONLY numbers 1..{len(search_results)}):
+    {numbered_sources_block}
+    {"When citing facts from external sources, include inline [n] citations matching the numbered SOURCES list." if numbered_sources_lines else ""}
+
     ==============================
     CASE 3: external_research
     AND extraction_failed == True
@@ -361,6 +373,31 @@ def report_writer_agent(state: AgentsState):
       if next_break != -1:
         findings = findings[next_break:].lstrip()
 
+  max_source_n = len(search_results or [])
+  if knowledge_source == "external_research" and not extraction_failed:
+    removed_citations: list[str] = []
+    def _filter_cit(match: re.Match) -> str:
+      num = int(match.group(1))
+      if 1 <= num <= max_source_n:
+        return match.group(0)
+      removed_citations.append(match.group(0))
+      return ""
+    findings = re.sub(r"\[(\d+)\]", _filter_cit, findings)
+    if removed_citations:
+      log_event(
+        service="lumen",
+        event_type="invalid_citation_removed",
+        severity="warning",
+        node_or_route="report_writer",
+        message=f"Removed out-of-range citations: {removed_citations}",
+        context={"removed": removed_citations, "max_source_n": max_source_n},
+      )
+    if max_source_n > 0 and not re.search(r"\[(\d+)\]", findings):
+      degraded = True
+      reason_msg = "Report had sources available but contained no inline [n] citations."
+      if reason_msg not in degraded_reasons:
+        degraded_reasons.append(reason_msg)
+
   agent_message = f"""
     📝 Report Writer completed successfully.
 
@@ -389,5 +426,7 @@ def report_writer_agent(state: AgentsState):
   return {
     "messages": [AIMessage(content=agent_message)],
     "findings": findings,
+    "degraded": degraded,
+    "degraded_reasons": degraded_reasons,
     "next_agent": 'end'
   }

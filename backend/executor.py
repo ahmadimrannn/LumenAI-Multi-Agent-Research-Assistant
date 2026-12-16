@@ -40,6 +40,7 @@ def _build_initial_state(query: str) -> dict:
         "messages": [],
         "next_agent": "",
         "degraded": False,
+        "degraded_reasons": [],
         "route": "",
     }
 
@@ -79,6 +80,7 @@ def seed_thread_from_cache(thread_id: str, query: str, payload: dict) -> None:
         "evidence_extracted": evidence_extracted,
         "conflicts_analysis": conflicts_analysis,
         "degraded": False,
+        "degraded_reasons": [],
         "termination_reason": "",
         "route": "end",
         "next_agent": "end",

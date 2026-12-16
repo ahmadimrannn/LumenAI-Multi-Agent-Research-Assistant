@@ -23,6 +23,7 @@ class AgentsState(TypedDict):
     source_verdicts: dict[str, str]
     retry_history: list[RetryFeedback]
     degraded: bool
+    degraded_reasons: list[str]
     route: str
     raw_search_results: list[dict]  # Raw Tavily Results
 

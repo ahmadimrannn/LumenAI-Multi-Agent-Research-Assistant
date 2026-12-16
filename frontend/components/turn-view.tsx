@@ -30,8 +30,7 @@ export function TurnView({ turn }: TurnViewProps) {
     } catch {}
   }
 
-  const isForbidden =
-    turn.errorMessage?.includes("not available to your account") || false
+  const isForbidden = turn.errorMessage?.includes("not available to your account") || false
 
   const handleRetry = () => {
     if (!userId) return
@@ -40,19 +39,22 @@ export function TurnView({ turn }: TurnViewProps) {
 
   return (
     <div className="flex flex-col gap-6 w-full">
-      {/* 1. User message */}
-      <div className="flex flex-col items-end">
-        <div className="max-w-[85%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] leading-relaxed text-foreground select-text">
-          <p className="whitespace-pre-wrap">{turn.query}</p>
-        </div>
+      {/* User message: full-width plain text with small muted label, no bubble */}
+      <div className="flex flex-col gap-1 w-full">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground select-none">
+          You
+        </span>
+        <p className="text-[15px] leading-relaxed text-foreground whitespace-pre-wrap select-text">
+          {turn.query}
+        </p>
         {turn.editedQuery && (
-          <span className="mt-1 text-xs text-muted-foreground mr-1">
+          <span className="text-xs text-muted-foreground">
             Edited to: {turn.editedQuery}
           </span>
         )}
       </div>
 
-      {/* 2. Assistant block */}
+      {/* Assistant turn */}
       <div className="flex flex-col gap-3 w-full">
         <div className="flex items-center gap-2 select-none">
           <LumenMark className="size-4 text-primary shrink-0" />
@@ -61,16 +63,13 @@ export function TurnView({ turn }: TurnViewProps) {
           </span>
         </div>
 
-        <div className="pl-6 w-full">
+        <div className="w-full space-y-4">
           {turn.status === "streaming" && (
             <ProgressTrace steps={turn.progressSteps} isLive={true} />
           )}
 
           {turn.status === "completed" && (
-            <ReportView
-              turn={turn}
-              shouldAnimate={!wasCompletedOnMount}
-            />
+            <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />
           )}
 
           {turn.status === "interrupted" && (
@@ -78,7 +77,7 @@ export function TurnView({ turn }: TurnViewProps) {
           )}
 
           {turn.status === "terminated" && (
-            <div className="rounded-xl border border-border bg-card p-4 space-y-1.5">
+            <div className="rounded-lg border border-border bg-card p-4 space-y-1.5">
               <h4 className="font-heading font-medium tracking-tight text-sm text-foreground">
                 Stopped before a report
               </h4>
@@ -89,7 +88,7 @@ export function TurnView({ turn }: TurnViewProps) {
           )}
 
           {turn.status === "error" && (
-            <div className="rounded-xl border border-border bg-card p-4 space-y-2">
+            <div className="rounded-lg border border-border bg-card p-4 space-y-2">
               <div className="text-sm font-medium text-foreground">
                 {isDailyLimit
                   ? "Daily limit reached"

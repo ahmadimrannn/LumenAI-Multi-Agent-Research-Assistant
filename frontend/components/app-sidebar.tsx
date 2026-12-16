@@ -60,12 +60,12 @@ export function AppSidebar() {
       )}
     >
       <Plus className="size-4 shrink-0" />
-      <span>New chat</span>
+      <span>New research</span>
     </Button>
   )
 
   return (
-    <Sidebar className="border-r border-sidebar-border bg-sidebar select-none">
+    <Sidebar collapsible="icon" className="border-r border-sidebar-border bg-sidebar select-none">
       <SidebarHeader className="p-3 space-y-3">
         <div className="flex items-center gap-2 px-1">
           <LumenMark className="size-4 text-primary shrink-0" />

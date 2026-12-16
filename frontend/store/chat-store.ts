@@ -30,10 +30,15 @@ interface ChatState {
   signInOpen: boolean
   activeStreams: number
   usage: Usage | null
+  canvasTurnId: string | null
+  canvasTab: "report" | "sources"
+  highlightedSourceN: number | null
 
   setActiveSession: (id: string | null) => void
   setSignInOpen: (open: boolean) => void
   setUsage: (u: Usage | null) => void
+  openCanvas: (turnId: string, tab?: "report" | "sources", highlightN?: number | null) => void
+  closeCanvas: () => void
   appendTurn: (key: string, turn: Turn) => void
   updateTurn: (key: string, turnId: string, patch: Partial<Turn>) => void
   appendResponseDelta: (key: string, turnId: string, delta: string) => void
@@ -59,10 +64,16 @@ export const useChatStore = create<ChatState>()(
       signInOpen: false,
       activeStreams: 0,
       usage: null,
+      canvasTurnId: null,
+      canvasTab: "report",
+      highlightedSourceN: null,
 
-      setActiveSession: (id) => set({ activeSessionId: id }),
+      setActiveSession: (id) => set({ activeSessionId: id, canvasTurnId: null, highlightedSourceN: null }),
       setSignInOpen: (open) => set({ signInOpen: open }),
       setUsage: (u) => set({ usage: u }),
+      openCanvas: (turnId, tab = "report", highlightN = null) =>
+        set({ canvasTurnId: turnId, canvasTab: tab, highlightedSourceN: highlightN }),
+      closeCanvas: () => set({ canvasTurnId: null, highlightedSourceN: null }),
 
       appendTurn: (key, turn) =>
         set((s) => ({

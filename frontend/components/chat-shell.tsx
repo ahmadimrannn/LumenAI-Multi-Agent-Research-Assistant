@@ -21,7 +21,7 @@ export function ChatShell({ previewMode = false }: { previewMode?: boolean } = {
 
   if (!isSignedIn) {
     return (
-      <div className="flex flex-col h-dvh w-full overflow-hidden bg-background bg-[radial-gradient(60%_40%_at_50%_0%,color-mix(in_oklab,var(--primary)_7%,transparent),transparent)]">
+      <div className="flex flex-col h-dvh w-full overflow-hidden bg-background">
         <ChatHeader />
         <main className="flex-1 flex flex-col overflow-hidden">
           {isEmpty ? <EmptyState /> : <Thread turns={turns} />}
@@ -32,11 +32,11 @@ export function ChatShell({ previewMode = false }: { previewMode?: boolean } = {
 
   return (
     <SidebarProvider
-      style={{ "--sidebar-width": "17rem" } as React.CSSProperties}
+      style={{ "--sidebar-width": "260px" } as React.CSSProperties}
       className="h-dvh overflow-hidden"
     >
       <AppSidebar />
-      <SidebarInset className="flex flex-col h-dvh w-full overflow-hidden bg-background bg-[radial-gradient(60%_40%_at_50%_0%,color-mix(in_oklab,var(--primary)_7%,transparent),transparent)]">
+      <SidebarInset className="flex flex-col h-dvh w-full overflow-hidden bg-background">
         <ChatHeader />
         <main className="flex-1 flex flex-col overflow-hidden">
           {isEmpty ? <EmptyState /> : <Thread turns={turns} />}

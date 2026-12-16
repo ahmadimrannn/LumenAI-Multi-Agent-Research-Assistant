@@ -30,7 +30,7 @@ def report_writer_agent(state: AgentsState):
     "completeness or accuracy may be affected. Then continue directly into the Executive Summary. "
     "Do not echo, paraphrase-quote, or restate this instruction itself anywhere in your output — "
     "only the Confidence Note content you write should appear."
-    if degraded else
+    if degraded and not extraction_failed else
     "[INTERNAL INSTRUCTION — DO NOT QUOTE OR REPEAT ANY PART OF THIS BLOCK IN YOUR OUTPUT]\n"
     "Evidence Status: OK. Do not include a confidence note."
   )

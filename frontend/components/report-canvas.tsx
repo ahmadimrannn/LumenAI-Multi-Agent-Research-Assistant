@@ -4,6 +4,7 @@ import { Check, Copy, Download, X } from "lucide-react"
 import type { Turn } from "@/lib/types"
 import { useChatStore } from "@/store/chat-store"
 import { MarkdownReport } from "@/components/markdown-report"
+import { SourcesPanel } from "@/components/sources-panel"
 import { cn } from "@/lib/utils"
 
 export function exportReportMarkdown(turn: Turn) {
@@ -123,14 +124,12 @@ export function ReportCanvas({ turn }: { turn: Turn }) {
       <div className="flex-1 overflow-y-auto p-5">
         {canvasTab === "report" ? (
           turn.response ? (
-            <MarkdownReport content={turn.response} />
+            <MarkdownReport content={turn.response} sources={turn.sources} turnId={turn.id} />
           ) : (
             <p className="text-sm text-muted-foreground">Streaming report...</p>
           )
         ) : (
-          <div className="text-sm text-muted-foreground">
-            {keptSources.length === 0 ? "No sources for this run." : `${keptSources.length} sources available.`}
-          </div>
+          <SourcesPanel sources={turn.sources ?? []} />
         )}
       </div>
     </aside>

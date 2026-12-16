@@ -3,6 +3,7 @@ import { FileText } from "lucide-react"
 import type { Turn } from "@/lib/types"
 import { useChatStore } from "@/store/chat-store"
 import { MarkdownReport } from "@/components/markdown-report"
+import { SourcesSummaryRow } from "@/components/sources-summary-row"
 import { Button } from "@/components/ui/button"
 
 interface ReportViewProps {
@@ -18,6 +19,10 @@ export function ReportView({ turn }: ReportViewProps) {
 
   return (
     <div className="flex flex-col gap-3">
+      {turn.sources && turn.sources.length > 0 && (
+        <SourcesSummaryRow turnId={turn.id} sources={turn.sources} />
+      )}
+
       {isResearch && (
         <div className="hidden lg:flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -39,7 +44,7 @@ export function ReportView({ turn }: ReportViewProps) {
       )}
 
       <div className={isResearch ? "lg:hidden" : ""}>
-        <MarkdownReport content={turn.response} />
+        <MarkdownReport content={turn.response} sources={turn.sources} turnId={turn.id} />
       </div>
     </div>
   )

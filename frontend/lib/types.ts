@@ -47,6 +47,9 @@ export interface LumenInterruptPayload {
   id?: string
   reason?: string
   message?: string
+  responseSchema?: {
+    properties?: Record<string, unknown>
+  }
   metadata?: {
     query?: string
     classifierReason?: string
@@ -61,6 +64,7 @@ export interface Turn {
   id: string
   query: string
   editedQuery?: string
+  approvalDecision?: "approved" | "rejected" | "edited"
   status: TurnStatus
   progressSteps: string[]
   pipeline?: PipelineStep[]

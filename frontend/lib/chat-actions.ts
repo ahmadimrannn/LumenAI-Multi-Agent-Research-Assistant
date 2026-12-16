@@ -182,6 +182,7 @@ export async function resumeTurn(
   s.updateTurn(key, turnId, {
     status: "streaming",
     errorMessage: undefined,
+    approvalDecision: action === "approve" ? "approved" : action === "reject" ? "rejected" : "edited",
     ...(action === "edit" ? { editedQuery } : {}),
   })
   await runTurn(userId, key, turnId, { kind: "resume", threadId: key, interruptId, action, editedQuery }, "")

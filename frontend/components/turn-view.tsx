@@ -66,12 +66,12 @@ export function TurnView({ turn }: TurnViewProps) {
         <div className="w-full space-y-4">
           <PipelineStrip turn={turn} />
 
-          {turn.status === "completed" && (
-            <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />
+          {(turn.status === "interrupted" || turn.approvalDecision) && (
+            <ApprovalCard turn={turn} userId={userId} />
           )}
 
-          {turn.status === "interrupted" && (
-            <ApprovalCard turn={turn} userId={userId} />
+          {turn.status === "completed" && (
+            <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />
           )}
 
           {turn.status === "terminated" && (

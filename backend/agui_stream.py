@@ -291,11 +291,67 @@ def agui_error_stream(thread_id: str, run_id: str, code: str, message: str) -> G
     yield encode_event(RunErrorEvent(message=message, code=code))
 
 
+def agui_cached_stream(thread_id: str, run_id: str, cached: dict[str, Any]) -> Generator[str, None, None]:
+    payload = cached["payload"]
+    created_at = cached["created_at"]
+    cached_at_str = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+    response_text = str(payload.get("response") or "")
+    values = {
+        "findings": response_text,
+        "requires_external_research": payload.get("requires_external_research"),
+        "knowledge_source": payload.get("knowledge_source"),
+        "knowledge_content": payload.get("knowledge_content", ""),
+        "search_results": payload.get("search_results", []),
+        "raw_search_results": payload.get("raw_search_results", []),
+        "source_verdicts": payload.get("source_verdicts", {}),
+        "evidence_extracted": payload.get("evidence_extracted", []),
+        "conflicts_analysis": payload.get("conflicts_analysis", []),
+        "degraded": False,
+        "extraction_failed": False,
+        "conflict_analysis_failed": False,
+        "termination_reason": "",
+        "retry_history": [],
+    }
+    ui_state = build_ui_state_from_values(values, _initial_pipeline("skipped"), cached=True, cached_at=cached_at_str)
+    msg_id = f"msg-{run_id}"
+    yield encode_event(RunStartedEvent(thread_id=thread_id, run_id=run_id))
+    yield encode_event(StateSnapshotEvent(snapshot=ui_state))
+    if response_text:
+        yield encode_event(TextMessageStartEvent(message_id=msg_id, role="assistant"))
+        yield encode_event(TextMessageContentEvent(message_id=msg_id, delta=response_text))
+        yield encode_event(TextMessageEndEvent(message_id=msg_id))
+    yield encode_event(
+        RunFinishedEvent(
+            thread_id=thread_id,
+            run_id=run_id,
+            outcome=RunFinishedSuccessOutcome(type="success"),
+        )
+    )
+
+
+def build_cache_payload_from_values(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "response": values.get("findings", ""),
+        "requires_external_research": values.get("requires_external_research"),
+        "knowledge_source": values.get("knowledge_source"),
+        "knowledge_content": values.get("knowledge_content", ""),
+        "termination_reason": values.get("termination_reason", ""),
+        "search_results": make_serializable(values.get("search_results", [])),
+        "raw_search_results": make_serializable(values.get("raw_search_results", [])),
+        "source_verdicts": make_serializable(values.get("source_verdicts", {})),
+        "evidence_extracted": make_serializable(values.get("evidence_extracted", [])),
+        "conflicts_analysis": make_serializable(values.get("conflicts_analysis", [])),
+        "degraded": bool(values.get("degraded", False)),
+        "retry_history": make_serializable(values.get("retry_history", [])),
+    }
+
+
 def agui_run_stream(
     thread_id: str,
     run_id: str,
     query: str,
     command_resume: dict[str, Any] | None = None,
+    on_final_values: Any = None,
 ) -> Generator[str, None, None]:
     config = {"configurable": {"thread_id": thread_id}}
     yield encode_event(RunStartedEvent(thread_id=thread_id, run_id=run_id))
@@ -457,6 +513,11 @@ def agui_run_stream(
             return
 
         _FALLBACK_INTERRUPT_IDS.pop(thread_id, None)
+        if on_final_values is not None:
+            try:
+                on_final_values(final_values)
+            except Exception as ex:
+                print("on_final_values hook failed:", ex)
         final_findings = str(final_values.get("findings") or "")
         if final_findings and not message_started:
             yield encode_event(TextMessageStartEvent(message_id=message_id, role="assistant"))

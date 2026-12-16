@@ -16,8 +16,10 @@ from pydantic import BaseModel
 from ag_ui.core import RunAgentInput
 from agui_stream import (
     _FALLBACK_INTERRUPT_IDS,
+    agui_cached_stream,
     agui_error_stream,
     agui_run_stream,
+    build_cache_payload_from_values,
     encode_event,
     extract_last_user_query,
     get_pending_interrupt_ids,
@@ -654,8 +656,26 @@ async def run_agent_endpoint(
             )
 
         ticket: QuotaTicket | None = None
+        edited_q: str | None = None
         if command_resume["action"] == "edit":
             edited_q = command_resume["edited_query"]
+            hit = await run_in_threadpool(get_cached, edited_q)
+            if hit is not None:
+                try:
+                    await run_in_threadpool(ensure_session_row, user_id, thread_id, edited_q)
+                    await run_in_threadpool(seed_thread_from_cache, thread_id, edited_q, hit["payload"])
+                    usage = await run_in_threadpool(get_usage, user_id)
+                    return _agui_sse_stream(
+                        generator_factory=lambda: agui_cached_stream(thread_id, run_id, hit),
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        log_route="/agent",
+                        log_context={"user_id": user_id, "thread_id": thread_id, "run_id": run_id, "action": "edit", "cached": True},
+                        request=request,
+                        extra_headers=usage_headers(usage),
+                    )
+                except Exception as ex:
+                    print("AG-UI cache hit handling failed on edit resume, falling back:", ex)
             try:
                 quota = await run_in_threadpool(consume_quota, user_id)
             except QuotaExceeded as e:
@@ -675,9 +695,21 @@ async def run_agent_endpoint(
             if ticket:
                 ticket.refund_once()
 
+        def on_final_resume(final_values: dict[str, Any]):
+            if edited_q:
+                cache_payload = build_cache_payload_from_values(final_values)
+                if is_cacheable(cache_payload):
+                    put_cached(edited_q, cache_payload)
+
         def resume_stream_factory():
             try:
-                for frame in agui_run_stream(thread_id=thread_id, run_id=run_id, query="", command_resume=command_resume):
+                for frame in agui_run_stream(
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    query="",
+                    command_resume=command_resume,
+                    on_final_values=on_final_resume if edited_q else None,
+                ):
                     if ticket and ('"type":"RUN_ERROR"' in frame or '"type": "RUN_ERROR"' in frame):
                         ticket.refund_once()
                     yield frame
@@ -720,6 +752,26 @@ async def run_agent_endpoint(
             detail=f"Query exceeds maximum allowed length of {MAX_QUERY_CHARS} characters.",
         )
 
+    is_new_thread = not bool(getattr(current_state, "values", None))
+    if is_new_thread:
+        hit = await run_in_threadpool(get_cached, query)
+        if hit is not None:
+            try:
+                await run_in_threadpool(ensure_session_row, user_id, thread_id, query)
+                await run_in_threadpool(seed_thread_from_cache, thread_id, query, hit["payload"])
+                usage = await run_in_threadpool(get_usage, user_id)
+                return _agui_sse_stream(
+                    generator_factory=lambda: agui_cached_stream(thread_id, run_id, hit),
+                    thread_id=thread_id,
+                    run_id=run_id,
+                    log_route="/agent",
+                    log_context={"query": query, "user_id": user_id, "thread_id": thread_id, "run_id": run_id, "cached": True},
+                    request=request,
+                    extra_headers=usage_headers(usage),
+                )
+            except Exception as ex:
+                print("AG-UI cache hit handling failed, falling back to pipeline:", ex)
+
     try:
         quota = await run_in_threadpool(consume_quota, user_id)
     except QuotaExceeded as e:
@@ -735,9 +787,20 @@ async def run_agent_endpoint(
     def on_exception(_ex: Exception):
         ticket.refund_once()
 
+    def on_final_new(final_values: dict[str, Any]):
+        if is_new_thread:
+            cache_payload = build_cache_payload_from_values(final_values)
+            if is_cacheable(cache_payload):
+                put_cached(query, cache_payload)
+
     def stream_factory():
         try:
-            for frame in agui_run_stream(thread_id=thread_id, run_id=run_id, query=query):
+            for frame in agui_run_stream(
+                thread_id=thread_id,
+                run_id=run_id,
+                query=query,
+                on_final_values=on_final_new,
+            ):
                 if '"type":"RUN_ERROR"' in frame or '"type": "RUN_ERROR"' in frame:
                     ticket.refund_once()
                 yield frame

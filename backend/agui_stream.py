@@ -290,12 +290,28 @@ def agui_run_stream(
                 acc_values = dict(stream_input)
 
         open_steps: list[str] = []
+        message_id = f"msg-{run_id}"
+        message_started = False
+        message_ended = False
+        streamed_parts: list[str] = []
+
         for mode, chunk in graph.stream(
             stream_input,
             config=config,
             stream_mode=["tasks", "updates", "messages", "custom"],
         ):
-            if mode == "tasks" and isinstance(chunk, dict):
+            if mode == "messages" and isinstance(chunk, (tuple, list)) and len(chunk) == 2:
+                msg_chunk, metadata = chunk
+                node_name = metadata.get("langgraph_node") if isinstance(metadata, dict) else None
+                if node_name == "report_writer" and not message_ended:
+                    delta_txt = extract_text(msg_chunk)
+                    if delta_txt:
+                        if not message_started:
+                            message_started = True
+                            yield encode_event(TextMessageStartEvent(message_id=message_id, role="assistant"))
+                        streamed_parts.append(delta_txt)
+                        yield encode_event(TextMessageContentEvent(message_id=message_id, delta=delta_txt))
+            elif mode == "tasks" and isinstance(chunk, dict):
                 name = chunk.get("name", "")
                 if name and not name.startswith("__"):
                     if "input" in chunk and "result" not in chunk:
@@ -310,6 +326,9 @@ def agui_run_stream(
                     elif "result" in chunk or "interrupts" in chunk:
                         if name in open_steps:
                             open_steps.remove(name)
+                        if name == "report_writer" and message_started and not message_ended:
+                            message_ended = True
+                            yield encode_event(TextMessageEndEvent(message_id=message_id))
                         yield encode_event(StepFinishedEvent(step_name=name))
             elif mode == "updates" and isinstance(chunk, dict):
                 for node_name, node_delta in chunk.items():
@@ -318,6 +337,16 @@ def agui_run_stream(
                     for k, v in node_delta.items():
                         if k != "messages":
                             acc_values[k] = v
+                    if node_name == "query_classifier" and node_delta.get("findings") and not message_started:
+                        fast_reply = str(node_delta["findings"])
+                        message_started = True
+                        yield encode_event(TextMessageStartEvent(message_id=message_id, role="assistant"))
+                        for i in range(0, len(fast_reply), 64):
+                            part = fast_reply[i:i + 64]
+                            streamed_parts.append(part)
+                            yield encode_event(TextMessageContentEvent(message_id=message_id, delta=part))
+                        message_ended = True
+                        yield encode_event(TextMessageEndEvent(message_id=message_id))
                     step_status = "done"
                     if node_name == "evidence_extractor" and node_delta.get("extraction_failed"):
                         step_status = "failed"
@@ -330,11 +359,22 @@ def agui_run_stream(
                         ui_state = next_state
                         yield encode_event(StateDeltaEvent(delta=delta))
 
+        if message_started and not message_ended:
+            message_ended = True
+            yield encode_event(TextMessageEndEvent(message_id=message_id))
+
         for stray in reversed(open_steps):
             yield encode_event(StepFinishedEvent(step_name=stray))
 
         final_state = graph.get_state(config)
         final_values = dict(final_state.values or acc_values)
+        final_findings = str(final_values.get("findings") or "")
+        if final_findings and not message_started:
+            yield encode_event(TextMessageStartEvent(message_id=message_id, role="assistant"))
+            for i in range(0, len(final_findings), 256):
+                yield encode_event(TextMessageContentEvent(message_id=message_id, delta=final_findings[i:i + 256]))
+            yield encode_event(TextMessageEndEvent(message_id=message_id))
+
         for step in pipeline:
             if step["status"] == "pending":
                 step["status"] = "skipped"

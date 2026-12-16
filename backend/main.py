@@ -13,6 +13,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
+from ag_ui.core import RunAgentInput
+from agui_stream import (
+    agui_error_stream,
+    agui_run_stream,
+    encode_event,
+    extract_last_user_query,
+)
 from executor import (
     graph_executor_stream,
     seed_thread_from_cache,
@@ -466,6 +473,158 @@ async def resume_research(
         log_context={"user_id": user_id, "thread_id": body.thread_id, "action": body.action},
         request=request,
         extra_headers=extra_hdrs,
+        on_exception=on_exception,
+    )
+
+
+def _agui_sse_stream(
+    generator_factory: Callable[[], Generator[str, None, None]],
+    thread_id: str,
+    run_id: str,
+    log_route: str,
+    log_context: dict[str, Any],
+    request: Request | None = None,
+    extra_headers: dict[str, str] | None = None,
+    on_exception: Callable[[Exception], None] | None = None,
+):
+    async def event_generator():
+        cancel_event = threading.Event()
+        try:
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue = asyncio.Queue()
+
+            def run_stream():
+                gen = generator_factory()
+                try:
+                    for frame in gen:
+                        if cancel_event.is_set():
+                            break
+                        asyncio.run_coroutine_threadsafe(queue.put(frame), loop)
+                    asyncio.run_coroutine_threadsafe(queue.put(None), loop)
+                except Exception as e:
+                    if on_exception:
+                        try:
+                            on_exception(e)
+                        except Exception as ex:
+                            print("on_exception in agui_sse_stream failed:", ex)
+                    error_id = uuid.uuid4().hex[:8]
+                    log_event(
+                        service="lumen",
+                        event_type="api_exception",
+                        severity="error",
+                        node_or_route=log_route,
+                        message=f"{e} (error_id={error_id})",
+                        context=log_context,
+                    )
+                    from ag_ui.core import RunErrorEvent
+                    asyncio.run_coroutine_threadsafe(
+                        queue.put(encode_event(RunErrorEvent(message=f"Something went wrong. (Reference: {error_id})", code="internal_error"))),
+                        loop,
+                    )
+                    asyncio.run_coroutine_threadsafe(queue.put(None), loop)
+                finally:
+                    gen.close()
+
+            loop.run_in_executor(None, run_stream)
+
+            last_emit = loop.time()
+            while True:
+                if request is not None and await request.is_disconnected():
+                    cancel_event.set()
+                    break
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    if loop.time() - last_emit >= 15.0:
+                        last_emit = loop.time()
+                        yield ": keepalive\n\n"
+                    continue
+                if frame is None:
+                    break
+                last_emit = loop.time()
+                yield frame
+        except Exception as e:
+            if on_exception:
+                try:
+                    on_exception(e)
+                except Exception as ex:
+                    print("on_exception in agui event_generator failed:", ex)
+            error_id = uuid.uuid4().hex[:8]
+            from ag_ui.core import RunErrorEvent
+            yield encode_event(RunErrorEvent(message=f"Something went wrong. (Reference: {error_id})", code="internal_error"))
+        finally:
+            cancel_event.set()
+
+    response_headers = {
+        "Cache-Control": "no-cache, no-transform",
+        "Connection": "keep-alive",
+        "X-Accel-Buffering": "no",
+        "Content-Type": "text/event-stream",
+        "X-Thread-Id": thread_id,
+        "X-Run-Id": run_id,
+    }
+    if extra_headers:
+        response_headers.update(extra_headers)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers=response_headers,
+    )
+
+
+@app.post("/agent")
+async def run_agent_endpoint(
+    body: RunAgentInput,
+    request: Request,
+    user_id: str = Depends(get_verified_user_id),
+):
+    thread_id = body.thread_id or str(uuid.uuid4())
+    run_id = body.run_id or str(uuid.uuid4())
+    query = extract_last_user_query(body)
+    if not query:
+        raise HTTPException(status_code=400, detail="Can't fetch results without a query.")
+    if len(query) > MAX_QUERY_CHARS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Query exceeds maximum allowed length of {MAX_QUERY_CHARS} characters.",
+        )
+
+    await run_in_threadpool(assert_thread_access, user_id, thread_id)
+
+    try:
+        quota = await run_in_threadpool(consume_quota, user_id)
+    except QuotaExceeded as e:
+        raise rate_limited(e, user_id)
+
+    ticket = QuotaTicket(user_id, quota.day)
+    try:
+        await run_in_threadpool(ensure_session_row, user_id, thread_id, query)
+    except Exception:
+        ticket.refund_once()
+        raise
+
+    def on_exception(_ex: Exception):
+        ticket.refund_once()
+
+    def stream_factory():
+        try:
+            for frame in agui_run_stream(thread_id=thread_id, run_id=run_id, query=query):
+                if '"type":"RUN_ERROR"' in frame or '"type": "RUN_ERROR"' in frame:
+                    ticket.refund_once()
+                yield frame
+        except Exception:
+            ticket.refund_once()
+            raise
+
+    return _agui_sse_stream(
+        generator_factory=stream_factory,
+        thread_id=thread_id,
+        run_id=run_id,
+        log_route="/agent",
+        log_context={"query": query, "user_id": user_id, "thread_id": thread_id, "run_id": run_id},
+        request=request,
+        extra_headers=usage_headers(quota),
         on_exception=on_exception,
     )
 

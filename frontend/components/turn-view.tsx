@@ -5,7 +5,7 @@ import type { Turn } from "@/lib/types"
 import { retryTurn } from "@/lib/chat-actions"
 import { useChatStore } from "@/store/chat-store"
 import { LumenMark } from "@/components/lumen-mark"
-import { ProgressTrace } from "@/components/progress-trace"
+import { PipelineStrip } from "@/components/pipeline-strip"
 import { ReportView } from "@/components/report-view"
 import { ApprovalCard } from "@/components/approval-card"
 import { Button } from "@/components/ui/button"
@@ -64,9 +64,7 @@ export function TurnView({ turn }: TurnViewProps) {
         </div>
 
         <div className="w-full space-y-4">
-          {turn.status === "streaming" && (
-            <ProgressTrace steps={turn.progressSteps} isLive={true} />
-          )}
+          <PipelineStrip turn={turn} />
 
           {turn.status === "completed" && (
             <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />

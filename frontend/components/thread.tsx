@@ -1,5 +1,5 @@
 "use client"
-import { useRef, useEffect } from "react"
+import { useRef, useEffect, useState } from "react"
 import type { Turn } from "@/lib/types"
 import { useChatStore } from "@/store/chat-store"
 import { TurnView } from "@/components/turn-view"
@@ -14,8 +14,21 @@ export function Thread({ turns }: ThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const isNearBottomRef = useRef(true)
   const canvasTurnId = useChatStore((s) => s.canvasTurnId)
-  const closeCanvas = useChatStore((s) => s.closeCanvas)
   const canvasTurn = canvasTurnId ? turns.find((t) => t.id === canvasTurnId) : undefined
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  )
+
+  useEffect(() => {
+    const onOff = () => setIsOffline(true)
+    const onOn = () => setIsOffline(false)
+    window.addEventListener("offline", onOff)
+    window.addEventListener("online", onOn)
+    return () => {
+      window.removeEventListener("offline", onOff)
+      window.removeEventListener("online", onOn)
+    }
+  }, [])
 
   const handleScroll = () => {
     if (!scrollRef.current) return
@@ -56,6 +69,11 @@ export function Thread({ turns }: ThreadProps) {
         </div>
 
         <div className="w-full shrink-0 border-t border-border/60 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] bg-background">
+          {isOffline && (
+            <div role="status" className="mx-auto w-full max-w-[720px] mb-2 rounded-md border border-[var(--status-warning)]/40 bg-[var(--status-warning)]/5 px-3 py-1.5 text-xs text-[var(--status-warning)]">
+              You are offline. Reconnect to send new research requests.
+            </div>
+          )}
           <div className="mx-auto w-full max-w-[720px]">
             <Composer isDocked={true} />
           </div>

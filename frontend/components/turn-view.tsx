@@ -8,6 +8,7 @@ import { LumenMark } from "@/components/lumen-mark"
 import { PipelineStrip } from "@/components/pipeline-strip"
 import { ReportView } from "@/components/report-view"
 import { ApprovalCard } from "@/components/approval-card"
+import { TurnActions } from "@/components/turn-actions"
 import { Button } from "@/components/ui/button"
 
 interface TurnViewProps {
@@ -71,7 +72,10 @@ export function TurnView({ turn }: TurnViewProps) {
           )}
 
           {turn.status === "completed" && (
-            <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />
+            <>
+              <ReportView turn={turn} shouldAnimate={!wasCompletedOnMount} />
+              <TurnActions turn={turn} userId={userId} />
+            </>
           )}
 
           {turn.status === "terminated" && (

@@ -3,10 +3,11 @@ import sys
 import uuid
 import json
 import asyncio
+import threading
 from datetime import datetime, timezone
 from typing import Optional, Callable, Generator, Any
 
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
@@ -147,17 +148,22 @@ def _sse_stream(
     thread_id: str,
     log_route: str,
     log_context: dict[str, Any],
+    request: Request | None = None,
     extra_headers: dict[str, str] | None = None,
     on_exception: Callable[[Exception], None] | None = None,
 ):
     async def event_generator():
+        cancel_event = threading.Event()
         try:
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue = asyncio.Queue()
 
             def run_stream():
+                gen = generator_factory()
                 try:
-                    for event in generator_factory():
+                    for event in gen:
+                        if cancel_event.is_set():
+                            break
                         asyncio.run_coroutine_threadsafe(queue.put(event), loop)
                     asyncio.run_coroutine_threadsafe(queue.put(None), loop)
                 except Exception as e:
@@ -179,11 +185,19 @@ def _sse_stream(
                         loop,
                     )
                     asyncio.run_coroutine_threadsafe(queue.put(None), loop)
+                finally:
+                    gen.close()
 
             loop.run_in_executor(None, run_stream)
 
             while True:
-                event = await queue.get()
+                if request is not None and await request.is_disconnected():
+                    cancel_event.set()
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    continue
                 if event is None:
                     break
                 yield f"data: {json.dumps(event)}\n\n"
@@ -204,6 +218,8 @@ def _sse_stream(
             }
             yield f"data: {json.dumps(error_event)}\n\n"
             yield "data: [DONE]\n\n"
+        finally:
+            cancel_event.set()
 
     response_headers = {
         "Cache-Control": "no-cache, no-transform",
@@ -261,6 +277,7 @@ async def read_usage(user_id: str = Depends(get_verified_user_id)):
 @app.post("/research")
 async def start_research(
     body: ResearchRequest,
+    request: Request,
     user_id: str = Depends(get_verified_user_id),
 ):
     query = (body.query or "").strip()
@@ -291,6 +308,7 @@ async def start_research(
                     thread_id=thread_id,
                     log_route="/research",
                     log_context={"query": query, "user_id": user_id, "thread_id": thread_id, "cached": True},
+                    request=request,
                     extra_headers=usage_headers(usage),
                 )
             except Exception as ex:
@@ -334,6 +352,7 @@ async def start_research(
         thread_id=thread_id,
         log_route="/research",
         log_context={"query": query, "user_id": user_id, "thread_id": thread_id},
+        request=request,
         extra_headers=usage_headers(quota),
         on_exception=on_exception,
     )
@@ -342,6 +361,7 @@ async def start_research(
 @app.post("/research/resume")
 async def resume_research(
     body: ResumeRequest,
+    request: Request,
     user_id: str = Depends(get_verified_user_id),
 ):
     if body.action not in {"approve", "reject", "edit"}:
@@ -414,6 +434,7 @@ async def resume_research(
         thread_id=body.thread_id,
         log_route="/research/resume",
         log_context={"user_id": user_id, "thread_id": body.thread_id, "action": body.action},
+        request=request,
         extra_headers=extra_hdrs,
         on_exception=on_exception,
     )

@@ -78,8 +78,25 @@ def agui_run_stream(
             else:
                 stream_input = _build_initial_state(query)
 
-        for _event in graph.stream(stream_input, config=config, stream_mode="updates"):
-            pass
+        open_steps: list[str] = []
+        for mode, chunk in graph.stream(
+            stream_input,
+            config=config,
+            stream_mode=["tasks", "updates", "messages", "custom"],
+        ):
+            if mode == "tasks" and isinstance(chunk, dict):
+                name = chunk.get("name", "")
+                if name and not name.startswith("__"):
+                    if "input" in chunk and "result" not in chunk:
+                        open_steps.append(name)
+                        yield encode_event(StepStartedEvent(step_name=name))
+                    elif "result" in chunk or "interrupts" in chunk:
+                        if name in open_steps:
+                            open_steps.remove(name)
+                        yield encode_event(StepFinishedEvent(step_name=name))
+
+        for stray in reversed(open_steps):
+            yield encode_event(StepFinishedEvent(step_name=stray))
 
         yield encode_event(
             RunFinishedEvent(

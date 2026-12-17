@@ -17,8 +17,8 @@ const geist = Geist({
 })
 
 export const metadata: Metadata = {
-  title: "Lumen",
-  description: "Research agent that investigates topics, checks sources, and writes reports.",
+  title: "Lumen - Multi Agent Research Assistant",
+  description: "AI Research agent that investigates topics, checks sources, and writes reports.",
   icons: {
     icon: [
       { url: "/light-mode-logo.png", media: "(prefers-color-scheme: light)" },

@@ -79,7 +79,7 @@ export function AppSidebar() {
     if (userId) {
       try {
         await renameSession(userId, id, trimmed)
-      } catch {}
+      } catch { }
     }
   }
 
@@ -88,7 +88,7 @@ export function AppSidebar() {
     if (userId) {
       try {
         await deleteSession(userId, id)
-      } catch {}
+      } catch { }
     }
   }
 

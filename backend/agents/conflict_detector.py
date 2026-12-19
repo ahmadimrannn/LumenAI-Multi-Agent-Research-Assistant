@@ -3,6 +3,7 @@ from config.llm import llm
 from langchain_core.messages import HumanMessage, AIMessage
 import json
 import re
+import time
 from event_logger import log_event
 from utils.extract_text import extract_text
 
@@ -150,24 +151,60 @@ No explanations.
 No additional text.
 """
 
-  try:
-    response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
-    raw_content = extract_text(response).strip()
-  except Exception:
-    raw_content = ""
+  llm_error = None
+  finish_reason = None
+  raw_content = ""
+  for attempt in range(2):
+    try:
+      response = llm.invoke([HumanMessage(content=conflict_detector_prompt)])
+      finish_reason = (getattr(response, "response_metadata", None) or {}).get("finish_reason")
+      raw_content = extract_text(response).strip()
+      llm_error = None
+    except Exception as e:
+      llm_error = f"{type(e).__name__}: {e}"
+      raw_content = ""
+      finish_reason = None
+    if raw_content or attempt == 1:
+      break
+    print(f"Conflict Detector LLM attempt {attempt + 1} failed (error={llm_error}, finish_reason={finish_reason}), retrying...")
+    time.sleep(2)
+
   raw_content = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_content, flags=re.MULTILINE)
 
-  try:
-    json.loads(raw_content)
-    parse_failed = False
-  except Exception:
+  failure_stage = None
+  if llm_error:
+    failure_stage = "llm_call"
+  elif not raw_content.strip():
+    failure_stage = "empty_response"
+  else:
+    try:
+      json.loads(raw_content)
+    except Exception as e:
+      failure_stage = "json_parse"
+      llm_error = f"{type(e).__name__}: {e}"
+
+  parse_failed = failure_stage is not None
+  if parse_failed:
+    fail_message = {
+      "llm_call": "Conflict detector LLM call failed — degraded=True",
+      "empty_response": "Conflict detector LLM returned empty response — degraded=True",
+      "json_parse": "Conflict detector failed to parse JSON — degraded=True",
+    }[failure_stage]
+    print(
+      f"Conflict Detector failed [{failure_stage}]: {llm_error or 'empty response'} "
+      f"(raw_content_length={len(raw_content)}, finish_reason={finish_reason})"
+    )
     log_event(
       service="lumen", event_type="conflicts_analysis_failure", severity="critical",
       node_or_route="conflicts_analyst",
-      message="Conflict detector failed to parse JSON — degraded=True",
-      context={"raw_content_length": len(raw_content)},
+      message=fail_message,
+      context={
+        "failure_stage": failure_stage,
+        "error": (llm_error or "")[:500],
+        "raw_content_length": len(raw_content),
+        "finish_reason": finish_reason,
+      },
     )
-    parse_failed = True
 
   conflicts_analysis = [] if parse_failed else raw_content
 
@@ -175,8 +212,14 @@ No additional text.
       len(extracted_evidence) if isinstance(extracted_evidence, list) else 0
   )
 
+  failure_label = {
+    "llm_call": "LLM CALL FAILURE — conflict check did not run",
+    "empty_response": "EMPTY RESPONSE — conflict check did not run",
+    "json_parse": "PARSE FAILURE — malformed JSON discarded",
+  }.get(failure_stage, "FAILURE — conflict check did not run")
+
   agent_message = f"""
-  ⚖️ Conflict Detector completed {"with PARSE FAILURE — malformed JSON forwarded" if parse_failed else "successfully"}.
+  ⚖️ Conflict Detector completed {"with " + failure_label if parse_failed else "successfully"}.
 
   Evidence Sources: {evidence_source_count}
   Next Agent → Report Writer
